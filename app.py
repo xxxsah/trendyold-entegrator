@@ -3735,13 +3735,15 @@ def pazarama_zorunlu_ozellikler(ayar, cid):
     """Kategorinin ZORUNLU özellikleri. n11_ozellik_sec ile uyumlu biçime çevrilir; hata olursa None."""
     cid = str(cid)
     o = _PZ_OZ.get(cid)
-    if o and time.time() - o[0] < 6 * 3600:
+    if o and time.time() - o[0] < (6 * 3600 if o[1] is not None else 600):
         return o[1]
     try:
         kod, j, _ = pazarama_get(ayar, "/category/getCategoryWithAttributes", {"Id": cid})
     except Exception:
+        _PZ_OZ[cid] = (time.time(), None)  # başarısızlığı 10 dk hatırla: her yeniden çalışmada API'yi dövmesin
         return None
     if kod != 200 or j is None:
+        _PZ_OZ[cid] = (time.time(), None)
         return None
     veri = _pz_veri(j)
     if isinstance(veri, list) and veri:
@@ -3782,9 +3784,18 @@ def pazarama_urun_listesi(df, ayar):
     from concurrent.futures import ThreadPoolExecutor
     kats = sorted({str(kat_sec(pa, ayar, r.get("kategori"), "pazarama", r.get("barkod"))) for r in kayitlar_} - {""})
     sema = {}
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        for c_, z_ in zip(kats, ex.map(lambda c: pazarama_zorunlu_ozellikler(ayar, c), kats)):
-            sema[c_] = z_
+    # Önbellekte olmayan kategoriler için en fazla ~25 sn harca; yetmeyenler şemasız geçilir (sayfa donmasın)
+    from concurrent.futures import as_completed
+    _ex = ThreadPoolExecutor(max_workers=8)
+    _fs = {_ex.submit(pazarama_zorunlu_ozellikler, ayar, c): c for c in kats}
+    try:
+        for _f_ in as_completed(_fs, timeout=25):
+            sema[_fs[_f_]] = _f_.result()
+    except Exception:
+        pass
+    _ex.shutdown(wait=False, cancel_futures=True)
+    for c_ in kats:
+        sema.setdefault(c_, None)
     liste, atlanan = [], 0
     eksik_say, eksik_ornek = Counter(), {}
     for r in kayitlar_:
@@ -7748,6 +7759,38 @@ def tedarikci_stok_dagilimi(esik):
                          f"Stok >{max(esik, 1)}": g.apply(lambda x: int((x > max(esik, 1)).sum()))})
 
 
+def pazar_ozet_tablosu(df):
+    """Her pazar için panel kayıtlarına göre: gönderilen / tükenen / stokta / az kalan / gönderilmeyi bekleyen."""
+    st.markdown("### 📦 Pazar Yeri Ürün Özeti")
+    st.caption("Bu rakamlar panelin KENDİ kayıtlarıdır (başarıyla iletilen ürünler); pazar yerinin canlı sayısı değildir. "
+               "Onay/ret bekleyenler pazar yeri panelinde farklı görünebilir.")
+    try:
+        with closing(baglan()) as c:
+            tum = pd.read_sql("SELECT pazar, barkod FROM pazar_durum WHERE durum = 'ok'", c)
+    except Exception:
+        tum = pd.DataFrame(columns=["pazar", "barkod"])
+    satirlar = []
+    esik = _i(ayarlar.get("kritik_esik")) or 3
+    stok = {}
+    if df is not None and not df.empty:
+        stok = dict(zip(df["barkod"].astype(str), df["stok"].astype(float)))
+    for pid_, p_ in PAZAR.items():
+        g = set(tum.loc[tum["pazar"] == pid_, "barkod"].astype(str))
+        if not g:
+            continue
+        st_ = [stok.get(b) for b in g]
+        tukenen = sum(1 for x in st_ if x is not None and x <= 0)
+        az = sum(1 for x in st_ if x is not None and 0 < x <= esik)
+        yok = sum(1 for x in st_ if x is None)
+        satirlar.append({"Pazar yeri": f'{p_["ikon"]} {p_["ad"]}', "Gönderilen": len(g), "Stokta": len(g) - tukenen - yok,
+                         "Tükenen (stok 0)": tukenen, f"Az kalan (≤{esik})": az, "Sistemde yok": yok,
+                         "Gönderilmeyi bekleyen": max(0, int((df["stok"] > 0).sum()) - (len(g) - tukenen - yok)) if df is not None and not df.empty else 0})
+    if satirlar:
+        st.dataframe(pd.DataFrame(satirlar), use_container_width=True, hide_index=True)
+    else:
+        st.info("Henüz hiçbir pazar yerine gönderim kaydı yok.")
+
+
 def anasayfa():
     st.title("🦅 ŞahEntegre - Mağaza ve Pazar Yeri Özeti")
     df = urunleri_oku()
@@ -7780,6 +7823,7 @@ def anasayfa():
                 if gen(st.button, "Yönet / İşlemler", key=f"kutu_git_{pid_}"):
                     git_pazar(pid_, "islemler")
                     st.rerun()
+    pazar_ozet_tablosu(df)
     st.caption("Not: 'Anahtarlar tanımlı' yalnızca bilgilerin girildiğini gösterir; gerçek doğrulama için Genel Ayarlar'daki Bağlantı Testi'ni kullanın.")
 
 
