@@ -3703,8 +3703,9 @@ def pazarama_kategori_duzlestir(j):
             k["yol"] = yol_kur(cid)
             k["alt"] = cid in cocuklu
     cikti = []
+    yapisal = any(k["alt"] for k in kayit.values())  # çocuk yapısı biliniyorsa yaprak = çocuğu olmayan (API bayrağına güvenme)
     for cid, k in kayit.items():
-        uc = k["yaprak"] if isinstance(k["yaprak"], bool) else (not k["alt"])
+        uc = (not k["alt"]) if yapisal else (k["yaprak"] if isinstance(k["yaprak"], bool) else (not k["alt"]))
         cikti.append({"ID": cid, "Kategori": k["yol"], "Uc kategori": "evet" if uc else "hayir"})
     return cikti
 
@@ -5283,7 +5284,7 @@ def oto_kalan_ozeti(sat, kaydedilen_kategoriler):
             f"En kalabalık olanlar: {satir}. Bunlar için 'Kelimeyle toplu atama'yı kullanın.")
 
 
-def urun_basligi_kategori_bul(df, dugumler):
+def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
     """Her ürünün başlığındaki (ve kategorisindeki) kelimelerden en uygun pazar uç kategorisini bulur.
     Kural: pazar kategori adındaki TÜM kelimeler başlıkta geçmeli. Dönüş: DataFrame(barkod, baslik, id, yol)."""
     indeks = {}
@@ -5302,7 +5303,9 @@ def urun_basligi_kategori_bul(df, dugumler):
         en, en_puan = None, -1e9
         for i, c in sayac.items():
             d = dugumler[i]
-            if c != len(d["son"]) or not baglam_uygun(_on[i], T):
+            if c != len(d["son"]):
+                continue
+            if not baglam_uygun(_on[i], T) and not (gevsek and _on[i][2]):
                 continue
             puan = len(d["son"]) * 10 + len(d["tum"] & T) * 2 - len(d["yol"]) / 1000.0
             if puan > en_puan:
@@ -5396,6 +5399,8 @@ def urun_baslik_esleme(pid, pa):
         bildirim = st.session_state.pop(f"ub_bildirim_{pid}", None)
         if bildirim:
             st.success(bildirim)
+        gevsek_ = st.checkbox("Gevşek mod: tek kelimelik ama pazarda BENZERSİZ kategori adları da başlıkta geçince yeter (daha çok ürün bulur, daha çok hata riski; örnekleri kontrol edin)",
+                              key=f"ub_gevsek_{pid}")
         if gen(st.button, "🔍 Kategorisiz ürünleri başlığa göre tara", key=f"ub_tara_{pid}"):
             try:
                 with st.spinner("Pazar yeri kategorileri alınıyor ve ürünler taranıyor..."):
@@ -5404,8 +5409,9 @@ def urun_baslik_esleme(pid, pa):
                     d_ = urunleri_oku()
                     d_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
                     bos = d_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(d_["kategori"], d_["barkod"])]]
-                    sonuc = urun_basligi_kategori_bul(bos, dugumler)
+                    sonuc = urun_basligi_kategori_bul(bos, dugumler, gevsek=gevsek_)
                 st.session_state[f"ub_sonuc_{pid}"] = (len(bos), sonuc)
+                st.session_state[f"ub_tani_{pid}"] = (len(dugumler), [str(x["yol"]) for x in dugumler[:4]])
             except Exception as e:
                 st.session_state[f"ub_sonuc_{pid}"] = None
                 st.error(f"Hata: {e}")
@@ -5413,6 +5419,11 @@ def urun_baslik_esleme(pid, pa):
         if not v:
             return
         toplam, sonuc = v
+        _t = st.session_state.get(f"ub_tani_{pid}")
+        if _t:
+            st.caption(f"ℹ️ Pazar yerinden okunan uç kategori sayısı: **{_t[0]:,}** · örnekler: " + " | ".join(_t[1]))
+            if _t[0] < 50:
+                st.error("Pazar yerinden çok az uç kategori okunabildi; kategori ağacı yanlış okunuyor olabilir. Bu ekranın görüntüsünü gönderin.")
         st.write(f"Kategorisiz **{toplam:,}** üründen **{len(sonuc):,}** tanesi için kategori bulundu; **{toplam - len(sonuc):,}** ürün için bulunamadı.")
         if sonuc.empty:
             return
@@ -6241,15 +6252,16 @@ def baglam_onhazirla(dugumler):
     for d in dugumler:
         p = [x.strip() for x in str(d["yol"]).split(">")]
         leaf = p[-1]
-        serbest = say[_kat_ad_norm(leaf)] <= 1 and len(_kat_kelimeler(leaf)) >= 2
+        benzersiz = say[_kat_ad_norm(leaf)] <= 1
+        serbest = benzersiz and len(_kat_kelimeler(leaf)) >= 2
         ancs = [a for a in (_kat_kelimeler(x) - GENEL_UST_KELIME for x in p[1:-1]) if a]
-        on.append((serbest, ancs))
+        on.append((serbest, ancs, benzersiz))
     _BAGLAM_ONB["k"] = (k, on)
     return on
 
 
 def baglam_uygun(on_i, T):
-    serbest, ancs = on_i
+    serbest, ancs = on_i[0], on_i[1]
     return serbest or any(a <= T for a in ancs)
 
 
