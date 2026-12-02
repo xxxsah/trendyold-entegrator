@@ -5549,10 +5549,25 @@ def kategori_esleme_editoru(pid):
     if pa.get("varsayilan_kategori_kullan"):
         st.error("⚠️ 'Eşleşmesi olmayan ürünleri de varsayılan kategoriye koy' AÇIK: ID'si girilmemiş her kategori "
                  f"({pa.get('category_id') or 'varsayılan'}) kategorisine gider. Bunu kapatın (Genel Ayarlar); eşleşmeyenler gönderilmeden atlanır.")
+    esl_k = [k for k in adet.index if mevcut.get(k)]
+    bos_k = [k for k in adet.index if not mevcut.get(k)]
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Eşleşmiş kategori", f"{len(esl_k):,}", f"{int(sum(adet[k] for k in esl_k)):,} ürün")
+    m2.metric("Eşleşmemiş kategori", f"{len(bos_k):,}", f"{int(sum(adet[k] for k in bos_k)):,} ürün", delta_color="off")
+    m3.metric("Toplam kategori", f"{len(adet):,}")
+    st.info("**Kolay yol:** 1) aşağıdaki ⚡ **Tek tuş** düğmesine basın (güvenle eşleşenleri kaydeder) → "
+            "2) altta çıkan **en kalabalık eşleşmemiş kategorilere** bakın → 3) '🔎 Şüpheli eşleşmeler' bölümünü kontrol edin. "
+            "Diğer araçlar için 'Gelişmiş araçlar'ı açın.")
     if pid in ("trendruum", "hb", "idefix", "n11", "ptt", "pazarama"):
         oto_esleme(pid, pa, adet, mevcut)
-        urun_baslik_esleme(pid, pa)
         esleme_denetimi(pid, pa)
+    if bos_k:
+        st.markdown("**En çok ürünü olan eşleşmemiş kategoriler** (önce bunları halledin)")
+        st.dataframe(pd.DataFrame({"Tedarikçi kategorisi": bos_k[:15], "Ürün": [int(adet[k]) for k in bos_k[:15]]}), hide_index=True, use_container_width=True)
+    if not st.toggle("🧰 Gelişmiş araçlar (başlıkla eşleme, kelimeyle toplu atama, elle tablo)", key=f"kat_gelismis_{pid}"):
+        return
+    if pid in ("trendruum", "hb", "idefix", "n11", "ptt", "pazarama"):
+        urun_baslik_esleme(pid, pa)
     st.markdown("**Kelimeyle toplu atama** (çok sayıda kategoriyi tek seferde aynı pazar kategorisine bağlar)")
     st.caption("Örnek: kutuya 'çorap' yazın, PTT'deki çorap kategorisinin ID'sini girin; adında çorap geçen tüm kategoriler o ID'ye gider. "
                "Birden fazla kelimeyi virgülle ayırabilirsiniz (çorap, patik). Yalnızca henüz ID'si girilmemiş kategoriler değişir.")
@@ -6400,7 +6415,9 @@ def toplu_urun_paneli(pid):
                      "Genel Ayarlar > Fiyatlandırma'yı açıp kaydedin.")
             df = df[~_zarar]
             huni.append(("Zarar koruması sonrası", len(df)))
-    if not mod.startswith("Tek") and not df.empty:
+    if mod.startswith("Tek"):
+        st.caption("ℹ️ 'Daha önce gönderilenleri atla' seçeneği **Kategori seç** ve **Tüm Ürünler** modlarında görünür.")
+    if not mod.startswith("Tek"):
         gonderildi_ = {str(x) for x in (kv_oku(f"olusturuldu:{pid}", []) or [])}
         onek_ = str(pa_al(ayarlar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
         if onek_:
