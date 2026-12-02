@@ -5411,6 +5411,8 @@ def urun_baslik_esleme(pid, pa):
                     bos = d_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(d_["kategori"], d_["barkod"])]]
                     sonuc = urun_basligi_kategori_bul(bos, dugumler, gevsek=gevsek_)
                 st.session_state[f"ub_sonuc_{pid}"] = (len(bos), sonuc)
+                _bul = set(sonuc["barkod"].astype(str))
+                st.session_state[f"ub_yok_{pid}"] = [str(x) for b_, x in zip(bos["barkod"].astype(str), bos["urun_adi"].astype(str)) if b_ not in _bul][:4000]
                 st.session_state[f"ub_tani_{pid}"] = (len(dugumler), [str(x["yol"]) for x in dugumler[:4]])
             except Exception as e:
                 st.session_state[f"ub_sonuc_{pid}"] = None
@@ -5425,6 +5427,12 @@ def urun_baslik_esleme(pid, pa):
             if _t[0] < 50:
                 st.error("Pazar yerinden çok az uç kategori okunabildi; kategori ağacı yanlış okunuyor olabilir. Bu ekranın görüntüsünü gönderin.")
         st.write(f"Kategorisiz **{toplam:,}** üründen **{len(sonuc):,}** tanesi için kategori bulundu; **{toplam - len(sonuc):,}** ürün için bulunamadı.")
+        _yok = st.session_state.get(f"ub_yok_{pid}")
+        if _yok:
+            with st.expander(f"❓ Kategori bulunamayan ürünlerden örnekler ({toplam - len(sonuc):,} ürün)"):
+                import random as _rnd
+                st.caption("Bunlar başlıkta pazar kategorisi adı geçmediği için bulunamadı. Aynı türden çok ürün varsa 'Kelimeyle toplu atama' ile (örn. 'led', 'şarj') tek seferde bağlayabilirsiniz.")
+                st.dataframe(pd.DataFrame({"Ürün başlığı": _rnd.Random(1).sample(_yok, min(40, len(_yok)))}), hide_index=True)
         if sonuc.empty:
             return
         st.markdown("**Kontrol için rastgele örnekler** (başlık → bulunan kategori):")
