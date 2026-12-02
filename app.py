@@ -5281,6 +5281,7 @@ def urun_basligi_kategori_bul(df, dugumler):
             for t in d["son"]:
                 indeks.setdefault(t, []).append(i)
     satirlar = []
+    _on = baglam_onhazirla(dugumler)
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
         T = kat_belirtec(ad) | kat_belirtec(kat.split(">>>")[0])
         sayac = {}
@@ -5290,7 +5291,7 @@ def urun_basligi_kategori_bul(df, dugumler):
         en, en_puan = None, -1e9
         for i, c in sayac.items():
             d = dugumler[i]
-            if c != len(d["son"]):
+            if c != len(d["son"]) or not baglam_uygun(_on[i], T):
                 continue
             puan = len(d["son"]) * 10 + len(d["tum"] & T) * 2 - len(d["yol"]) / 1000.0
             if puan > en_puan:
@@ -5298,6 +5299,81 @@ def urun_basligi_kategori_bul(df, dugumler):
         if en is not None:
             satirlar.append({"barkod": barkod, "baslik": ad, "id": str(en["ID"]), "yol": en["yol"]})
     return pd.DataFrame(satirlar, columns=["barkod", "baslik", "id", "yol"])
+
+
+def esleme_denetimi(pid, pa):
+    """Kayıtlı kategori eşleştirmelerini (tedarikçi kategorisi → pazar kategorisi ve ürün bazlı) aynı sıkı kuralla denetler."""
+    yuk = {"trendruum": trendruum_agac_yukle, "hb": hb_oto_dugumler, "idefix": idefix_oto_dugumler,
+           "n11": n11_oto_dugumler, "ptt": ptt_oto_dugumler, "pazarama": pazarama_oto_dugumler}.get(pid)
+    if not yuk:
+        return
+    with st.expander("🔎 Kayıtlı eşleştirmeleri denetle (yanlış kategoriye gidenler var mı?)"):
+        st.caption("Daha önce kaydedilen eşleştirmeleri pazar yerinin kategori ağacıyla karşılaştırır. Üst kategorisi ürünle uyuşmayanları 'ŞÜPHELİ' diye işaretler; "
+                   "siz onaylayıp silebilirsiniz. Pazar yeri listesinde bulunamayan ID'ler kontrol edilemez, dokunulmaz.")
+        bild = st.session_state.pop(f"den_bildirim_{pid}", None)
+        if bild:
+            st.success(bild)
+        if gen(st.button, "🔎 Denetle", key=f"den_btn_{pid}"):
+            try:
+                with st.spinner("Kategori listesi alınıyor ve eşleştirmeler denetleniyor..."):
+                    dug = yuk(ayarlar)
+                    on = baglam_onhazirla(dug)
+                    idx = {str(d["ID"]): j for j, d in enumerate(dug)}
+                    d_ = urunleri_oku()
+                    ana = d_["kategori"].fillna("").astype(str).map(lambda k: k.split(">>>")[0].strip())
+                    adet = ana[ana != ""].value_counts()
+                    sup_k, kontrol_edilemedi, uygun = [], 0, 0
+                    for ted, cid in (pa.get("kategori_eslesme") or {}).items():
+                        j = idx.get(str(cid))
+                        if j is None:
+                            kontrol_edilemedi += 1
+                            continue
+                        t = _kat_kelimeler(ted)
+                        if ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], t):
+                            uygun += 1
+                        else:
+                            sup_k.append({"Tedarikçi kategorisi": ted, "Ürün": int(adet.get(ted, 0)), "ID": str(cid), "Pazar kategorisi": dug[j]["yol"]})
+                    sup_u = []
+                    ukh = urun_kat_haritasi(pid)
+                    if ukh:
+                        bil = d_.drop_duplicates("barkod").set_index(d_.drop_duplicates("barkod")["barkod"].astype(str))
+                        for b_, cid in ukh.items():
+                            j = idx.get(str(cid))
+                            if j is None or b_ not in bil.index:
+                                continue
+                            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).split(">>>")[0])
+                            if not (dug[j]["son"] <= T and baglam_uygun(on[j], T)):
+                                sup_u.append(b_)
+                st.session_state[f"den_{pid}"] = (sup_k, sup_u, uygun, kontrol_edilemedi, len(ukh or {}))
+            except Exception as e:
+                st.session_state[f"den_{pid}"] = None
+                st.error(f"Hata: {e}")
+        v = st.session_state.get(f"den_{pid}")
+        if not v:
+            return
+        sup_k, sup_u, uygun, kont, uk_say = v
+        st.write(f"Kategori eşleştirmesi: **{uygun}** uygun, **{len(sup_k)}** şüpheli, **{kont}** kontrol edilemedi. "
+                 f"Ürün bazlı eşleşme: **{uk_say:,}** kayıttan **{len(sup_u):,}** şüpheli.")
+        if sup_k:
+            st.dataframe(pd.DataFrame(sup_k).sort_values("Ürün", ascending=False), hide_index=True)
+            if gen(st.button, f"🗑️ {len(sup_k)} şüpheli kategori eşleştirmesini sil ({sum(x['Ürün'] for x in sup_k):,} ürün gönderilmez olur)", key=f"den_sil_k_{pid}"):
+                esl = dict(pa.get("kategori_eslesme") or {})
+                for x in sup_k:
+                    esl.pop(x["Tedarikçi kategorisi"], None)
+                pa["kategori_eslesme"] = esl
+                ayar_yaz(ayarlar)
+                st.session_state.pop(f"den_{pid}", None)
+                st.session_state[f"den_bildirim_{pid}"] = f"{len(sup_k)} şüpheli eşleştirme silindi."
+                st.rerun()
+        if sup_u:
+            if gen(st.button, f"🗑️ {len(sup_u):,} şüpheli ürün bazlı eşleşmeyi sil", key=f"den_sil_u_{pid}"):
+                ukh = dict(urun_kat_haritasi(pid))
+                for b_ in sup_u:
+                    ukh.pop(b_, None)
+                urun_kat_yaz(pid, ukh)
+                st.session_state.pop(f"den_{pid}", None)
+                st.session_state[f"den_bildirim_{pid}"] = f"{len(sup_u):,} şüpheli ürün bazlı eşleşme silindi."
+                st.rerun()
 
 
 def urun_baslik_esleme(pid, pa):
@@ -5465,6 +5541,7 @@ def kategori_esleme_editoru(pid):
     if pid in ("trendruum", "hb", "idefix", "n11", "ptt", "pazarama"):
         oto_esleme(pid, pa, adet, mevcut)
         urun_baslik_esleme(pid, pa)
+        esleme_denetimi(pid, pa)
     st.markdown("**Kelimeyle toplu atama** (çok sayıda kategoriyi tek seferde aynı pazar kategorisine bağlar)")
     st.caption("Örnek: kutuya 'çorap' yazın, PTT'deki çorap kategorisinin ID'sini girin; adında çorap geçen tüm kategoriler o ID'ye gider. "
                "Birden fazla kelimeyi virgülle ayırabilirsiniz (çorap, patik). Yalnızca henüz ID'si girilmemiş kategoriler değişir.")
@@ -6117,6 +6194,39 @@ def _kat_kelimeler(t):
     return kat_belirtec(t) - {"amp"}
 
 
+_BAGLAM_ONB = {}
+GENEL_UST_KELIME = {"giyim", "akses", "urunl", "genel", "kate"}  # her yerde geçen, ayırt edici olmayan üst kategori kelimeleri (5 harfli kök)
+
+
+def _kat_ad_norm(t):
+    return tr_norm(html.unescape(str(t or ""))).translate(str.maketrans("çğöşü", "cgosu")).strip()
+
+
+def baglam_onhazirla(dugumler):
+    """Her uç kategori için: (serbest_mi, [üst kategori kelime kümeleri]).
+    Tek kelimelik ya da birden çok yerde geçen adlar ('Aksesuarlar', 'Kamera', 'Çorap') başlıkta/kategoride geçse bile TEK BAŞINA yetmez;
+    üst kategorilerinden biri de metinde geçmeli. Yalnızca özgül (benzersiz, en az 2 kelimeli) adlar tek başına yeter."""
+    k = (id(dugumler), len(dugumler), str(dugumler[0].get("ID")) if dugumler else "", str(dugumler[-1].get("ID")) if dugumler else "")
+    o = _BAGLAM_ONB.get("k")
+    if o and o[0] == k:
+        return o[1]
+    say = Counter(_kat_ad_norm(str(d["yol"]).split(">")[-1]) for d in dugumler)
+    on = []
+    for d in dugumler:
+        p = [x.strip() for x in str(d["yol"]).split(">")]
+        leaf = p[-1]
+        serbest = say[_kat_ad_norm(leaf)] <= 1 and len(_kat_kelimeler(leaf)) >= 2
+        ancs = [a for a in (_kat_kelimeler(x) - GENEL_UST_KELIME for x in p[1:-1]) if a]
+        on.append((serbest, ancs))
+    _BAGLAM_ONB["k"] = (k, on)
+    return on
+
+
+def baglam_uygun(on_i, T):
+    serbest, ancs = on_i
+    return serbest or any(a <= T for a in ancs)
+
+
 def ptt_kategori_uyumu(ted, pazar_yol):
     """Tedarikçi kategorisi ile PTT kategorisi birbirine uyuyor mu? (cinsiyet kelimeleri sayılmaz)
     A) PTT kategori adındaki tüm kelimeler tedarikçi kategorisinde geçiyorsa (PTT 'Çorap' ⊆ 'Yoga Çorap')
@@ -6135,8 +6245,9 @@ def ptt_kategori_bul(ted, dugumler):
     """(ID, yol, aday_mi) döner. Önce kesin uyum (ptt_kategori_uyumu), yoksa eski benzerlik; yoksa en yakın ZAYIF aday."""
     t = _kat_kelimeler(ted)
     en, en_puan = None, -1
-    for d in dugumler:
-        if not ptt_kategori_uyumu(ted, d["yol"]):
+    _on = baglam_onhazirla(dugumler)
+    for _j, d in enumerate(dugumler):
+        if not ptt_kategori_uyumu(ted, d["yol"]) or not baglam_uygun(_on[_j], t):
             continue
         son = _kat_kelimeler(d["yol"].split(">")[-1]) - CINSIYET_KELIME
         ust = _kat_kelimeler(">".join(d["yol"].split(">")[:-1]))
@@ -6146,7 +6257,8 @@ def ptt_kategori_bul(ted, dugumler):
     if en:
         return en["ID"], en["yol"], False
     i, y, g = kategori_oner(ted, dugumler)
-    if i and g in ("yuksek", "orta") and ptt_kategori_uyumu(ted, y):
+    if i and g in ("yuksek", "orta") and ptt_kategori_uyumu(ted, y) and any(
+            baglam_uygun(_on[_j], t) for _j, d in enumerate(dugumler) if str(d["ID"]) == str(i)):
         return i, y, False
     # zayıf aday: cinsiyet dışı ortak kelime sayısı en yüksek uç kategori (yalnızca bilgi için)
     tg = t - CINSIYET_KELIME
