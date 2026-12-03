@@ -4308,7 +4308,11 @@ def acil_durdur_uygula(ayar, aktif):
 
 def son_fren_uyarisi():
     with closing(baglan()) as c:
-        r = c.execute("SELECT zaman, mesaj FROM senkron_log WHERE durum = 'UYARI' AND mesaj LIKE 'Toplu stok%' ORDER BY id DESC LIMIT 1").fetchone()
+        r = c.execute("SELECT zaman, mesaj, id, tedarikci FROM senkron_log WHERE durum = 'UYARI' AND mesaj LIKE 'Toplu stok%' ORDER BY id DESC LIMIT 1").fetchone()
+        if r:  # aynı tedarikçi sonradan başarıyla senkronlandıysa uyarı artık geçerli değil
+            sonra = c.execute("SELECT 1 FROM senkron_log WHERE tedarikci = ? AND durum = 'OK' AND id > ? LIMIT 1", (r[3], r[2])).fetchone()
+            if sonra:
+                return None
     try:
         if r and (simdi_tr() - datetime.strptime(r[0], "%Y-%m-%d %H:%M:%S")).total_seconds() < 86400:
             return r[1]
