@@ -5665,6 +5665,74 @@ def oto_esleme(pid, pa, adet, mevcut):
     st.divider()
 
 
+_KAT_YUKLEYICI = {"trendruum": "trendruum_agac_yukle", "hb": "hb_oto_dugumler", "idefix": "idefix_oto_dugumler",
+                  "n11": "n11_oto_dugumler", "ptt": "ptt_oto_dugumler", "pazarama": "pazarama_oto_dugumler"}
+
+
+def kategori_tek_tus(pid):
+    """Bir pazar için kategorileri baştan, sıkı kuralla düzeltir. Dönüş: özet sözlüğü.
+    1) Şüpheli kayıtlı eşleştirmeleri (tedarikçi kategorisi ve ürün bazlı) siler.
+    2) Eşleşmemiş tedarikçi kategorilerini YALNIZCA sıkı uyumla eşler.
+    3) Hâlâ kategorisiz ürünleri başlığına bakarak ürün bazlı eşler (sıkı mod).
+    Bulunamayanlar gönderilmez (yanlış kategoriye ürün gitmez)."""
+    pa = pa_al(ayarlar, pid)
+    dug = globals()[_KAT_YUKLEYICI[pid]](ayarlar)
+    on = baglam_onhazirla(dug)
+    idx = {str(d["ID"]): j for j, d in enumerate(dug)}
+    d_ = urunleri_oku()
+    ozet = {"silinen_k": 0, "silinen_u": 0, "yeni_k": 0, "yeni_u": 0, "bulunamayan": 0, "toplam_kategorisiz": 0}
+    if d_.empty:
+        return ozet
+    ana = d_["kategori"].fillna("").astype(str).map(lambda k: k.split(">>>")[0].strip())
+    adet = ana[ana != ""].value_counts()
+    # 1) şüpheli kayıtlar
+    esl = dict(pa.get("kategori_eslesme") or {})
+    for ted, cid in list(esl.items()):
+        j = idx.get(str(cid))
+        if j is None:
+            continue
+        if not (ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(ted))):
+            esl.pop(ted)
+            ozet["silinen_k"] += 1
+    ukh = dict(urun_kat_haritasi(pid) or {})
+    if ukh:
+        bil = d_.drop_duplicates("barkod").copy()
+        bil["barkod"] = bil["barkod"].astype(str)
+        bil = bil.set_index("barkod")
+        for b_, cid in list(ukh.items()):
+            j = idx.get(str(cid))
+            if j is None or b_ not in bil.index:
+                continue
+            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).split(">>>")[0])
+            if not (dug[j]["son"] <= T and baglam_uygun(on[j], T)):
+                ukh.pop(b_)
+                ozet["silinen_u"] += 1
+    # 2) eşleşmemiş tedarikçi kategorileri: yalnızca sıkı uyum
+    for k in adet.index:
+        if esl.get(k):
+            continue
+        i_, y_, g_ = kategori_oner(k, dug)
+        j = idx.get(str(i_))
+        if i_ and g_ == "yuksek" and j is not None and ptt_kategori_uyumu(k, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(k)):
+            esl[k] = str(i_)
+            ozet["yeni_k"] += 1
+    pa["kategori_eslesme"] = esl
+    urun_kat_yaz(pid, ukh)
+    ayar_yaz(ayarlar)
+    # 3) kategorisiz ürünler: başlığa göre
+    s_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
+    bos = s_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(s_["kategori"], s_["barkod"])]]
+    ozet["toplam_kategorisiz"] = len(bos)
+    if len(bos):
+        sonuc = urun_basligi_kategori_bul(bos, dug)
+        if len(sonuc):
+            ukh.update(dict(zip(sonuc["barkod"], sonuc["id"])))
+            urun_kat_yaz(pid, ukh)
+        ozet["yeni_u"] = len(sonuc)
+        ozet["bulunamayan"] = len(bos) - len(sonuc)
+    return ozet
+
+
 def kategori_esleme_editoru(pid):
     pa = pa_al(ayarlar, pid)
     df = urunleri_oku()
@@ -5678,6 +5746,33 @@ def kategori_esleme_editoru(pid):
     if pa.get("varsayilan_kategori_kullan"):
         st.error("⚠️ 'Eşleşmesi olmayan ürünleri de varsayılan kategoriye koy' AÇIK: ID'si girilmemiş her kategori "
                  f"({pa.get('category_id') or 'varsayılan'}) kategorisine gider. Bunu kapatın (Genel Ayarlar); eşleşmeyenler gönderilmeden atlanır.")
+    ad_ = PAZAR[pid]["ad"]
+    sonuc_ = st.session_state.pop(f"tek_tus_{pid}", None)
+    if sonuc_:
+        st.success(f"✅ {ad_}: {sonuc_['silinen_k'] + sonuc_['silinen_u']:,} şüpheli eşleşme silindi · {sonuc_['yeni_k']} kategori + {sonuc_['yeni_u']:,} ürün yeni eşleşti · "
+                   f"kategorisi bulunamayan {sonuc_['bulunamayan']:,} ürün gönderilmeyecek (aşağıdaki listeden elle bağlayabilirsiniz).")
+    t1, t2 = st.columns(2)
+    if gen(t1.button, f"🪄 TEK TUŞ: {ad_} kategorilerini otomatik düzelt", key=f"tek_tus_btn_{pid}", type="primary",
+           help="Şüpheli eşleşmeleri siler, güvenle eşleşenleri kaydeder, kalan ürünleri başlığına göre eşler. Emin olmadığı ürünü bırakır; yanlış kategoriye ürün göndermez."):
+        try:
+            with st.spinner("Kategori ağacı alınıyor, eşleşmeler denetleniyor ve ürünler taranıyor… (birkaç dakika sürebilir)"):
+                st.session_state[f"tek_tus_{pid}"] = kategori_tek_tus(pid)
+            st.rerun()
+        except Exception as e:
+            st.error(f"Hata: {e}")
+    if gen(t2.button, "🪄 Tüm bağlı pazarlar için aynısını yap", key=f"tek_tus_hepsi_{pid}"):
+        raporlar = []
+        with st.spinner("Tüm pazarlar işleniyor… (uzun sürebilir)"):
+            for p_ in [x for x in _KAT_YUKLEYICI if pazar_bagli(ayarlar, x)]:
+                try:
+                    o_ = kategori_tek_tus(p_)
+                    raporlar.append(f"{PAZAR[p_]['ad']}: {o_['yeni_k']} kategori + {o_['yeni_u']:,} ürün eşleşti, {o_['silinen_k'] + o_['silinen_u']:,} şüpheli silindi, {o_['bulunamayan']:,} ürün bulunamadı")
+                except Exception as e:
+                    raporlar.append(f"{PAZAR[p_]['ad']}: hata ({str(e)[:120]})")
+        st.session_state["tek_tus_rapor"] = raporlar
+        st.rerun()
+    for r_ in (st.session_state.pop("tek_tus_rapor", None) or []):
+        st.write("• " + r_)
     esl_k = [k for k in adet.index if mevcut.get(k)]
     bos_k = [k for k in adet.index if not mevcut.get(k)]
     m1, m2, m3 = st.columns(3)
