@@ -414,6 +414,11 @@ def db_olustur():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             gorsel TEXT, tedarikci TEXT, barkod TEXT, urun_adi TEXT, stok INTEGER,
             alis_fiyati REAL, satis_fiyati REAL, kategori TEXT)""")
+        for _kol in ("grup", "beden", "renk"):  # varyant gruplama için (eski veritabanlarına eklenir)
+            try:
+                c.execute(f"ALTER TABLE urunler ADD COLUMN {_kol} TEXT")
+            except Exception:
+                pass
         c.execute("""CREATE TABLE IF NOT EXISTS senkron_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, zaman TEXT, tedarikci TEXT, durum TEXT, mesaj TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS ix_urun ON urunler(tedarikci, barkod)")
@@ -517,6 +522,8 @@ def urunleri_oku():
     if not df.empty:
         df["barkod"] = df["barkod"].astype(str)
         df["stok"] = pd.to_numeric(df["stok"], errors="coerce").fillna(0).astype(int)
+        for _k in ("grup", "beden", "renk"):
+            df[_k] = df[_k].fillna("").astype(str) if _k in df.columns else ""
     return df
 
 
@@ -889,8 +896,80 @@ def bayi_fiyat_alani(kolonlar, secili):
     return adaylar[0] if adaylar else None
 
 
+def varyantlari_ayir(df, harita):
+    """Tedarikçi XML'inde bir ürün satırındaki varyantlar '|' ile birleşik gelir (barkod 'A|B', stok '65|436', Beden 'S|M').
+    Çok varyantlı satırı varyant başına ayrı satıra böler (barkod/stok/ad varyanta göre) ve her satıra
+    _grup (ana ürün kodu: aynı ürünün bedenleri aynı grupta), _beden, _renk yazar. Pazar yerleri bununla tek sayfada seçilebilir beden kurar.
+    Tek varyantlı ürünlerin barkodu DEĞİŞMEZ."""
+    kodk, adk, sk = (harita or {}).get("kod"), (harita or {}).get("ad"), (harita or {}).get("stok")
+    if kodk not in df.columns:
+        return df
+    vb = st_ = None
+    adlar, degerler = {}, {}
+    for c in df.columns:
+        cl = str(c).lower()
+        if not cl.startswith("variants.variant") and not cl.startswith("variants."):
+            continue
+        kuyruk = cl.split(".")[-1]
+        m = re.match(r"^(?:variant)?(name|value)(\d*)$", kuyruk)
+        if m:
+            (adlar if m.group(1) == "name" else degerler)[m.group(2)] = c
+        elif kuyruk.endswith("barcode"):
+            vb = c
+        elif kuyruk in ("stock", "variantstock", "quantity", "variantquantity"):
+            st_ = c
+    if not degerler and not vb:
+        return df
+    BEDEN = ("beden", "numara", "size", "olcu", "ölçü", "boyut")
+    RENK = ("renk", "color", "colour")
+
+    def bol(r, c):
+        return [x.strip() for x in str(r[c]).split("|")] if c and c in df.columns else None
+    satirlar = []
+    for _, r in df.iterrows():
+        d0 = r.to_dict()
+        ana = str(r[kodk]).strip()
+        bl, sl = bol(r, vb), bol(r, st_)
+        vl = {k: bol(r, c) for k, c in degerler.items()}
+        nl = {k: bol(r, c) for k, c in adlar.items()}
+        n = max([len(x) for x in [bl, sl] + list(vl.values()) if x] or [1])
+        for i in range(n):
+            d = dict(d0)
+            beden = renk = ""
+            ekler = []
+            for k, vals in vl.items():
+                if not vals or len(vals) != n or not vals[i]:
+                    continue
+                nm = (nl.get(k) or [""] * n)[i] if nl.get(k) and len(nl[k]) == n else ""
+                v = vals[i]
+                if nm.lower() in BEDEN:
+                    beden = v
+                elif nm.lower() in RENK:
+                    renk = v if v.lower() not in ("renkli", "renksiz") else ""
+                    if not renk:
+                        continue
+                ekler.append((nm, v))
+            if n > 1:
+                bk = bl[i] if bl and len(bl) == n and bl[i] else f"{ana}-{beden or i + 1}"
+                d[kodk] = bk
+                if sl and len(sl) == n and sk in df.columns:
+                    d[sk] = sl[i]
+                if adk in df.columns and ekler:
+                    d[adk] = str(d[adk]).rstrip() + "".join(" - " + ((nm + ": ") if nm else "") + v for nm, v in ekler)
+            d["_grup"], d["_beden"], d["_renk"] = ana, beden, renk
+            satirlar.append(d)
+    return pd.DataFrame(satirlar).fillna("")
+
+
 def normalle(tedarikci, df, harita, marj, sabit_ek, kritik_esik=0, stok_ust=0, bilgi=None):
     bilgi = dict(bilgi or {})
+    try:
+        df = varyantlari_ayir(df, harita)
+    except Exception as e:
+        try:
+            log_yaz(tedarikci, "UYARI", f"Varyantlar ayrılamadı, satırlar olduğu gibi kullanıldı: {e}")
+        except Exception:
+            pass
     _fk0 = (harita or {}).get("fiyat", "(yok)")
     _bayi = bayi_fiyat_alani(df.columns, _fk0)
     if _bayi:  # yanlış (perakende) fiyat alanı seçilmiş: bayi/toptan alanını kullan
@@ -957,15 +1036,28 @@ def normalle(tedarikci, df, harita, marj, sabit_ek, kritik_esik=0, stok_ust=0, b
     if kk == "(yok)" or kk not in df.columns:
         kk = tahmin(df.columns, ["kategori", "category", "cat", "tur", "grup", "maincategory"])
     kategori = df[kk].astype(str) if kk in df.columns else pd.Series(["Genel"] * len(df), index=df.index)
+    urun_adi_ = kol("ad").map(ad_temizle)
+    bk_ = harita.get("beden")
+    if bk_ is None:  # eşleştirme yapılmamışsa sadece açık adlı alanları dene (beden / numara / size)
+        bk_ = next((k for k in df.columns if str(k).lower() in ("beden", "size", "numara", "olcu", "ölçü", "beden_bilgisi", "bedenler")), "(yok)")
+    if bk_ in df.columns:
+        _bd = df[bk_].astype(str).str.strip()
+        _ekle = (_bd != "") & (~_bd.str.lower().isin(["nan", "none", "0", "-", "yok", "tek ebat", "std"]))
+        _zaten = pd.Series([bool(b_) and tr_norm(b_) in tr_norm(a_) for a_, b_ in zip(urun_adi_, _bd)], index=df.index)
+        _m = _ekle & ~_zaten
+        urun_adi_ = urun_adi_.where(~_m, urun_adi_ + " - Beden: " + _bd.str.slice(0, 40))
     out = pd.DataFrame({
         "gorsel": ilk_gorsel(df, harita.get("gorsel", "(yok)")),
         "tedarikci": tedarikci,
         "barkod": kol("kod").astype(str).str.strip(),
-        "urun_adi": kol("ad").map(ad_temizle),
+        "urun_adi": urun_adi_,
         "stok": stok,
         "alis_fiyati": alis.round(2),
         "satis_fiyati": satis.round(2),
         "kategori": kategori,
+        "grup": df["_grup"].astype(str) if "_grup" in df.columns else "",
+        "beden": df["_beden"].astype(str) if "_beden" in df.columns else "",
+        "renk": df["_renk"].astype(str) if "_renk" in df.columns else "",
     })
     out = out[(out["barkod"] != "") & (out["urun_adi"] != "")]
     out = out.drop_duplicates(subset=["barkod"], keep="first")
@@ -1195,13 +1287,16 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
     if kilit:  # elle sifirlanan urunler tedarikci stogu gelse bile 0 kalir
         df.loc[df["barkod"].astype(str).isin(kilit), "stok"] = 0
     df = fiyat_override_uygula(ayar_oku(), df)  # elle belirlenen satis fiyatlari senkronda ezilmez
-    sutunlar = ["gorsel", "tedarikci", "barkod", "urun_adi", "stok", "alis_fiyati", "satis_fiyati", "kategori"]
+    sutunlar = ["gorsel", "tedarikci", "barkod", "urun_adi", "stok", "alis_fiyati", "satis_fiyati", "kategori", "grup", "beden", "renk"]
+    for _k in ("grup", "beden", "renk"):
+        if _k not in df.columns:
+            df[_k] = ""
     kayip = 0
     with closing(baglan()) as c:
         try:
             c.execute("BEGIN IMMEDIATE")
             # Tedarikci XML'inden cikan ama pazar yerine gonderilmis urunleri SILME: stok 0 olarak tut ki pazarlar da 0'lansin.
-            eski_df = pd.read_sql("SELECT gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori FROM urunler WHERE tedarikci = ?", c, params=(ad,))
+            eski_df = pd.read_sql("SELECT gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori, grup, beden, renk FROM urunler WHERE tedarikci = ?", c, params=(ad,))
             gonderilmis = {str(r[0]) for r in c.execute("SELECT DISTINCT barkod FROM pazar_durum WHERE durum = 'ok'")}
             yeni_b = set(df["barkod"].astype(str))
             if not eski_df.empty:
@@ -1214,12 +1309,12 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
                 kayip_df["stok"] = 0
             c.execute("DELETE FROM urunler WHERE tedarikci = ?", (ad,))
             c.executemany(
-                "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori) VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori, grup, beden, renk) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 df[sutunlar].itertuples(index=False, name=None),
             )
             if kayip:
                 c.executemany(
-                    "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori) VALUES (?,?,?,?,?,?,?,?)",
+                    "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori, grup, beden, renk) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     kayip_df[sutunlar].itertuples(index=False, name=None),
                 )
             c.commit()
@@ -1778,6 +1873,14 @@ def n11_ozellik_sec(zorunlu, baslik, notr_kullan=True):
     return atr, eksik
 
 
+def varyant_eki_at(ad, r):
+    """Ürüne ait beden/renk grubu varsa (aynı grupta başka varyantlar tek sayfada toplanacağı için) başlıktaki ' - Beden: S' ekini kaldırır."""
+    if not str(r.get("grup") or "").strip():
+        return ad
+    t = re.sub(r"(\s+-\s+[^-:]{1,20}:\s*[^-]{1,40})+$", "", ad).strip()
+    return t or ad
+
+
 def n11_urun_listesi(df, ayar):
     pa = pa_al(ayar, "n11")
     cat_varsayilan = _i(pa.get("category_id"))
@@ -1816,8 +1919,8 @@ def n11_urun_listesi(df, ayar):
                     eksik_ornek.setdefault(e_, kod)
                 continue
         u_ = {
-            "title": ad[:100], "description": ad, "categoryId": cat, "currencyType": "TL",
-            "productMainId": kod, "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
+            "title": varyant_eki_at(ad, r)[:100], "description": varyant_eki_at(ad, r), "categoryId": cat, "currencyType": "TL",
+            "productMainId": (str(r.get("grup") or "").strip() or kod), "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
             "shipmentTemplate": sablon, "stockCode": kod,
             "barcode": gecerli_barkod(kod), "quantity": max(_i(r.get("stok")), 0),
             "images": [{"url": gorsel, "order": 1}], "attributes": atr_u,
@@ -2460,10 +2563,11 @@ def hb_urun_listesi(df, ayar):
         if not gorsel.startswith("https") or fiyat <= 0 or not barkod or not cat or not marka:
             atlanan += 1
             continue
-        ad = hb_baslik_temizle(str(r["urun_adi"]).strip(), ayar)
+        ad = hb_baslik_temizle(varyant_eki_at(str(r["urun_adi"]).strip(), r), ayar)
         sku = onek + kod
+        grup_ = str(r.get("grup") or "").strip()
         oz = {
-            "merchantSku": sku, "VaryantGroupID": "VG-" + sku, "Barcode": barkod,
+            "merchantSku": sku, "VaryantGroupID": "VG-" + (onek + grup_ if grup_ else sku), "Barcode": barkod,
             "UrunAdi": ad[:200], "UrunAciklamasi": ad, "Marka": marka, "GarantiSuresi": garanti,
             "kg": str(kg).rstrip("0").rstrip(".") if "." in str(kg) else str(kg),
             "tax_vat_rate": str(kdv), "price": hb_fiyat_metni(fiyat),
@@ -2471,6 +2575,12 @@ def hb_urun_listesi(df, ayar):
         }
         for k, v in ek.items():
             oz.setdefault(k, v)
+        if grup_:  # aynı ürünün bedenleri/renkleri tek sayfada seçilebilsin
+            _bk, _rk = str(pa.get("beden_alani", "beden_variant_property") or "").strip(), str(pa.get("renk_alani", "renk_variant_property") or "").strip()
+            if _bk and str(r.get("beden") or "").strip():
+                oz.setdefault(_bk, str(r["beden"]).strip())
+            if _rk and str(r.get("renk") or "").strip():
+                oz.setdefault(_rk, str(r["renk"]).strip())
         liste.append({"categoryId": int(cat) if str(cat).isdigit() else cat, "merchant": merchant, "attributes": oz})
     return liste, atlanan
 
@@ -5913,6 +6023,7 @@ def tedarikci_sayfasi():
                 "fiyat": sec("Alış Fiyatı", ["bayi", "toptan", "dealer", "wholesale", "alis", "alış", "fiyat", "price"], "fiyat"),
                 "gorsel": sec("Görsel", ["image_1", "resim", "image", "gorsel", "görsel", "picture", "foto"], "gorsel"),
                 "kategori": sec("Kategori", ["kategori", "category", "cat", "tur", "grup", "maincategory"], "kategori"),
+                "beden": sec("Beden / Numara (isteğe bağlı; ürün adına 'Beden: X' diye eklenir)", ["beden", "size", "numara", "olcu"], "beden"),
             }
             marj = st.number_input("Kâr Marjı (%)", 0.0, 500.0, float(bilgi.get("marj", 30.0)), 1.0, key=f"{ad}_marj")
             sabit = st.number_input("Sabit Ek / Kargo (TL)", 0.0, 5000.0, float(bilgi.get("sabit_ek", 0.0)), 5.0, key=f"{ad}_sabit")
