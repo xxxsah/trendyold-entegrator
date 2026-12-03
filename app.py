@@ -4990,11 +4990,11 @@ def hb_kategori_ayikla(j):
     return cikti
 
 
-def hb_agac_yukle(ayar, en_fazla_sayfa=40, boyut=1000):
+def hb_agac_yukle(ayar, en_fazla_sayfa=40, boyut=1000, filtre=None):
     """Tum uc kategorileri sayfa sayfa ceker (leaf=true, status=ACTIVE, available=true)."""
     taban = hb_katalog_taban(ayar)
     baslik = hb_header(ayar)
-    sabit = {"leaf": "true", "status": "ACTIVE", "available": "true"}
+    sabit = dict(filtre) if filtre is not None else {"leaf": "true", "status": "ACTIVE", "available": "true"}
     hepsi, goruldu = [], set()
     sayfali = True
     for sayfa in range(en_fazla_sayfa):
@@ -5578,6 +5578,21 @@ def urun_baslik_esleme(pid, pa):
                 import random as _rnd
                 st.caption("Bunlar başlıkta pazar kategorisi adı geçmediği için bulunamadı. Aynı türden çok ürün varsa 'Kelimeyle toplu atama' ile (örn. 'led', 'şarj') tek seferde bağlayabilirsiniz.")
                 st.dataframe(pd.DataFrame({"Ürün başlığı": _rnd.Random(1).sample(_yok, min(40, len(_yok)))}), hide_index=True)
+        if pid == "hb":
+            if gen(st.button, "🧪 Hepsiburada kategori listesi tam mı? (filtre sınaması)", key="hb_filtre_test"):
+                _rap = []
+                with st.spinner("Üç farklı filtreyle kategori listesi çekiliyor…"):
+                    for _ad, _f in (("leaf+ACTIVE+available (şu an kullanılan)", {"leaf": "true", "status": "ACTIVE", "available": "true"}),
+                                    ("leaf+ACTIVE", {"leaf": "true", "status": "ACTIVE"}), ("yalnız leaf", {"leaf": "true"})):
+                        try:
+                            _l = hb_agac_yukle(ayarlar, filtre=_f)
+                            _ara = {w: sum(1 for k in _l if w in tr_norm(k["Kategori"])) for w in ("pense", "tornavida", "makas", "sac maşası".replace("ş", "s"))}
+                            _rap.append(f"{_ad}: {len(_l):,} kategori · 'pense' geçen {_ara['pense']}, 'tornavida' {_ara['tornavida']}, 'makas' {_ara['makas']}")
+                        except Exception as e:
+                            _rap.append(f"{_ad}: hata {str(e)[:150]}")
+                st.session_state["hb_filtre_rapor"] = _rap
+            for _x in (st.session_state.get("hb_filtre_rapor") or []):
+                st.write("• " + _x)
         _yk = st.session_state.get(f"ub_yakin_{pid}")
         if _yk:
             with st.expander("🔬 Bulunamayan ürünler için pazardaki EN YAKIN kategori (neden eşleşmediğini gösterir)"):
