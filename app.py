@@ -5406,6 +5406,26 @@ def oto_kalan_ozeti(sat, kaydedilen_kategoriler):
             f"En kalabalık olanlar: {satir}. Bunlar için 'Kelimeyle toplu atama'yı kullanın.")
 
 
+def _tam_kelime_var(yol, kelimeler):
+    """Kategori adındaki her kelime, başlıkta (çekim eki kadar farkla) TAM kelime olarak geçiyor mu? ('Kombine' ≠ 'Kombiler', 'Makara' ≠ 'Makarna')."""
+    for w in _kat_ad_norm(str(yol).split(">")[-1]).replace("&", " ").split():
+        w = re.sub(r"[^a-z0-9]", "", w)
+        if len(w) < 2 or w in ("ve", "ile", "icin", "diger"):
+            continue
+        if not any(tw == w or (tw.startswith(w) and len(tw) - len(w) <= 2) or (w.startswith(tw) and len(w) - len(tw) <= 2 and len(tw) >= 4) for tw in kelimeler):
+            return False
+    return True
+
+
+def urun_kat_uygun_mu(d, on_j, T, baslik):
+    """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
+    if not d["son"] <= T:
+        return False
+    if baglam_uygun(on_j, T):
+        return True
+    return bool(on_j[3]) and _tam_kelime_var(d["yol"], set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))))
+
+
 def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
     """Her ürünün başlığındaki (ve kategorisindeki) kelimelerden en uygun pazar uç kategorisini bulur.
     Kural: pazar kategori adındaki TÜM kelimeler başlıkta geçmeli. Dönüş: DataFrame(barkod, baslik, id, yol)."""
@@ -5418,6 +5438,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
     _on = baglam_onhazirla(dugumler)
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
         T = kat_belirtec(ad) | kat_belirtec(kat.split(">>>")[0])
+        _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad)))
         sayac = {}
         for t in T:
             for i in indeks.get(t, ()):
@@ -5427,8 +5448,9 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
             d = dugumler[i]
             if c != len(d["son"]):
                 continue
-            if not baglam_uygun(_on[i], T) and not (gevsek and _on[i][2]):
-                continue
+            if not baglam_uygun(_on[i], T):
+                if not (((gevsek and _on[i][2]) or _on[i][3]) and _tam_kelime_var(d["yol"], _kel)):
+                    continue
             puan = len(d["son"]) * 10 + len(d["tum"] & T) * 2 - len(d["yol"]) / 1000.0
             if puan > en_puan:
                 en, en_puan = d, puan
@@ -5478,7 +5500,7 @@ def esleme_denetimi(pid, pa):
                             if j is None or b_ not in bil.index:
                                 continue
                             T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).split(">>>")[0])
-                            if not (dug[j]["son"] <= T and baglam_uygun(on[j], T)):
+                            if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
                                 sup_u.append(b_)
                 st.session_state[f"den_{pid}"] = (sup_k, sup_u, uygun, kontrol_edilemedi, len(ukh or {}))
             except Exception as e:
@@ -5759,7 +5781,7 @@ def kategori_tek_tus(pid):
             if j is None or b_ not in bil.index:
                 continue
             T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).split(">>>")[0])
-            if not (dug[j]["son"] <= T and baglam_uygun(on[j], T)):
+            if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
                 ukh.pop(b_)
                 ozet["silinen_u"] += 1
     # 2) eşleşmemiş tedarikçi kategorileri: yalnızca sıkı uyum
@@ -6517,6 +6539,7 @@ def baglam_onhazirla(dugumler):
     if o and o[0] == k:
         return o[1]
     say = Counter(_kat_ad_norm(str(d["yol"]).split(">")[-1]) for d in dugumler)
+    df_ = Counter(t for d in dugumler for t in set(d["son"]))  # her kelime kökü kaç uç kategori adında geçiyor
     on = []
     for d in dugumler:
         p = [x.strip() for x in str(d["yol"]).split(">")]
@@ -6524,7 +6547,8 @@ def baglam_onhazirla(dugumler):
         benzersiz = say[_kat_ad_norm(leaf)] <= 1
         serbest = benzersiz and len(_kat_kelimeler(leaf)) >= 2
         ancs = [a for a in (_kat_kelimeler(x) - GENEL_UST_KELIME for x in p[1:-1]) if a]
-        on.append((serbest, ancs, benzersiz))
+        nadir = benzersiz and bool(d["son"]) and all(df_[t] <= 10 and len(t) >= 4 for t in d["son"])  # ayırt edici, nadir kelimeli ad ('Pense', 'Tornavida')
+        on.append((serbest, ancs, benzersiz, nadir))
     _BAGLAM_ONB["k"] = (k, on)
     return on
 
