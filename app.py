@@ -5535,6 +5535,29 @@ def urun_baslik_esleme(pid, pa):
                 st.session_state[f"ub_sonuc_{pid}"] = (len(bos), sonuc)
                 _bul = set(sonuc["barkod"].astype(str))
                 st.session_state[f"ub_yok_{pid}"] = [str(x) for b_, x in zip(bos["barkod"].astype(str), bos["urun_adi"].astype(str)) if b_ not in _bul][:4000]
+                try:  # bulunamayan ürünler için "pazarda en yakın aday" (kategori yok mu, yoksa kural mı sıkı?)
+                    import random as _r2
+                    _ornek = _r2.Random(2).sample(st.session_state[f"ub_yok_{pid}"], min(25, len(st.session_state[f"ub_yok_{pid}"])))
+                    _ind = {}
+                    for _i2, _d2 in enumerate(dugumler):
+                        for _t2 in _d2["son"]:
+                            _ind.setdefault(_t2, []).append(_i2)
+                    _tan = []
+                    for _ad2 in _ornek:
+                        _T2 = kat_belirtec(_ad2)
+                        _say = {}
+                        for _t2 in _T2:
+                            for _i2 in _ind.get(_t2, ()):
+                                _say[_i2] = _say.get(_i2, 0) + 1
+                        _en = max(_say.items(), key=lambda kv: (kv[1] / max(len(dugumler[kv[0]]["son"]), 1), kv[1], -len(dugumler[kv[0]]["yol"])), default=None)
+                        if _en:
+                            _dd = dugumler[_en[0]]
+                            _tan.append({"Ürün başlığı": _ad2[:80], "Pazardaki en yakın kategori": _dd["yol"][-90:], "Kelime uyumu": f"{_en[1]}/{len(_dd['son'])}"})
+                        else:
+                            _tan.append({"Ürün başlığı": _ad2[:80], "Pazardaki en yakın kategori": "— (hiç ortak kelime yok)", "Kelime uyumu": "0"})
+                    st.session_state[f"ub_yakin_{pid}"] = _tan
+                except Exception:
+                    st.session_state[f"ub_yakin_{pid}"] = None
                 st.session_state[f"ub_tani_{pid}"] = (len(dugumler), [str(x["yol"]) for x in dugumler[:4]])
             except Exception as e:
                 st.session_state[f"ub_sonuc_{pid}"] = None
@@ -5555,6 +5578,11 @@ def urun_baslik_esleme(pid, pa):
                 import random as _rnd
                 st.caption("Bunlar başlıkta pazar kategorisi adı geçmediği için bulunamadı. Aynı türden çok ürün varsa 'Kelimeyle toplu atama' ile (örn. 'led', 'şarj') tek seferde bağlayabilirsiniz.")
                 st.dataframe(pd.DataFrame({"Ürün başlığı": _rnd.Random(1).sample(_yok, min(40, len(_yok)))}), hide_index=True)
+        _yk = st.session_state.get(f"ub_yakin_{pid}")
+        if _yk:
+            with st.expander("🔬 Bulunamayan ürünler için pazardaki EN YAKIN kategori (neden eşleşmediğini gösterir)"):
+                st.caption("Kelime uyumu 1/1 ya da 2/2 ise kategori var ama güvenlik kuralı (üst kategori uyumu) yüzünden elendi. 0 ya da 1/3 gibiyse bu ürünün kategorisi pazarın listesinde yok / adı çok farklı.")
+                st.dataframe(pd.DataFrame(_yk), hide_index=True)
         if sonuc.empty:
             return
         st.markdown("**Kontrol için rastgele örnekler** (başlık → bulunan kategori):")
