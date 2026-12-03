@@ -3418,6 +3418,8 @@ def trendruum_kategori_sema(ayar, cid):
 def kat_belirtec(t):
     """Turkce-guvenli, ekleri kabaca kirpilmis kelime kumesi (ilk 5 harf)."""
     m = tr_norm(t).translate(str.maketrans("çğöşü", "cgosu"))
+    for _e, _y in (("t-shirt", "tshirt"), ("t shirt", "tshirt"), ("tisort", "tshirt"), ("sweat shirt", "sweatshirt"), ("kapsonlu", "kapuson"), ("kapüşonlu", "kapuson")):
+        m = m.replace(_e, _y)  # eş anlamlı yazımlar aynı kök olsun (Tişört = T-Shirt)
     dur = {"ve", "ile", "icin", "diger"}
     return {w[:5] for w in re.findall(r"[a-z0-9]+", m) if len(w) > 1 and w not in dur}
 
@@ -3666,7 +3668,7 @@ def kategori_dogrula(pid):
         u = str(ukh.get(b_, "") or "").strip()
         if not v and not u:
             continue
-        T = kat_belirtec(ad_) | kat_belirtec(ana)
+        T = kat_belirtec(ad_) | kat_belirtec(kat_.replace(">>>", " "))
 
         def gecerli(cid):
             j = idx.get(str(cid))
@@ -5492,7 +5494,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
     satirlar = []
     _on = baglam_onhazirla(dugumler)
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
-        T = kat_belirtec(ad) | kat_belirtec(kat.split(">>>")[0])
+        T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
         _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad)))
         sayac = {}
         for t in T:
@@ -5554,7 +5556,7 @@ def esleme_denetimi(pid, pa):
                             j = idx.get(str(cid))
                             if j is None or b_ not in bil.index:
                                 continue
-                            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).split(">>>")[0])
+                            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).replace(">>>", " "))
                             if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
                                 sup_u.append(b_)
                 st.session_state[f"den_{pid}"] = (sup_k, sup_u, uygun, kontrol_edilemedi, len(ukh or {}))
@@ -5835,7 +5837,7 @@ def kategori_tek_tus(pid):
             j = idx.get(str(cid))
             if j is None or b_ not in bil.index:
                 continue
-            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).split(">>>")[0])
+            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).replace(">>>", " "))
             if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
                 ukh.pop(b_)
                 ozet["silinen_u"] += 1
