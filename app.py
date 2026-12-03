@@ -1177,7 +1177,10 @@ def senkron_supheli_mi(eski, yeni):
         return None
     eb = eski["barkod"].astype(str)
     yeni_stok = yeni.assign(_b=yeni["barkod"].astype(str)).groupby("_b")["stok"].max()
-    eksik = int((~eb.isin(set(yeni_stok.index))).sum())
+    var_ = set(yeni_stok.index)
+    if "grup" in yeni.columns:  # ana ürün barkodu varyantlara bölündüyse 'yok' sayılmasın (bölünmüş ürün, kaybolmuş değil)
+        var_ |= set(yeni["grup"].astype(str))
+    eksik = int((~eb.isin(var_)).sum())
     if eksik > 0.25 * len(eski):
         return f"XML'deki ürün sayısı aniden düştü (eski {len(eski)}, yeni {len(yeni)}; {eksik} ürün yok)"
     pozitif = eski[eski["stok"].map(_i) > 0]
@@ -1274,6 +1277,11 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
         eski_urunler = eski_urunler[eski_urunler["tedarikci"] == ad]
         neden = senkron_supheli_mi(eski_urunler, df)
         if neden:
+            try:
+                _bos_b = int((df_ham.astype(str).apply(lambda col: col.str.strip() == "").sum()).get((bilgi.get("harita") or {}).get("kod"), 0))
+            except Exception:
+                _bos_b = -1
+            neden += (f" [{ad}: XML ham satır {len(df_ham):,}, işlenen {len(df):,}, eski kayıt {len(eski_urunler):,}, barkodu boş satır {_bos_b}]")
             senkron_ozeti_yaz(ad, df, ham_ornek, "REDDEDİLDİ: " + neden)
             log_yaz(ad, "UYARI", f"Toplu stok değişimi algılandı: {neden}. Şüpheli XML uygulanmadı, eski veri korundu. Doğruysa Ayarlar > Tedarikçiler'deki '⚠️ Düşüşü kabul et ve senkronla' düğmesiyle uygulayın.")
             bildir(f"{ad}: toplu stok değişimi algılandı ({neden}). Şüpheli XML uygulanmadı, pazar yerleri korundu.", tekil=f"supheli:{ad}", bekleme_dk=120)
