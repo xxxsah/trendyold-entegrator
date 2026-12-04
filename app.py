@@ -3767,7 +3767,7 @@ def kat_sec(pa, ayar, kategori, pid, barkod=None):
     if barkod is not None:
         ok = kat_ok_kumesi(pid)
         if ok is None or str(barkod) not in ok:
-            return str(pa.get("category_id") or "").strip() if pa.get("varsayilan_kategori_kullan") else ""
+            return ""  # doğrulanmamış üründe varsayılan kategori DA kullanılmaz (yanlış kategoriye gitmesin)
     return kat_sec_ham(pa, ayar, kategori, pid, barkod)
 
 
@@ -3779,7 +3779,7 @@ def kat_sec_ham(pa, ayar, kategori, pid, barkod=None):
     if v and bayrak is None and (pid != "trendruum" or objectid_mi(v)):  # geçersiz (24 karakterlik ID olmayan) eşleştirme yok sayılır, varsayılana düşer
         return v
     if bayrak == "x":
-        return str(pa.get("category_id") or "").strip() if pa.get("varsayilan_kategori_kullan") else ""
+        return ""
     if barkod is not None:
         u = str(urun_kat_haritasi(pid).get(str(barkod), "") or "").strip()
         if u and (pid != "trendruum" or objectid_mi(u)):
@@ -5971,6 +5971,49 @@ def kategori_tek_tus(pid):
     return ozet
 
 
+def kategori_tani(pid, barkod):
+    """Bir ürünün bu pazara hangi kategoriyle, NEDEN gideceğini adım adım açıklar."""
+    pa = pa_al(ayarlar, pid)
+    d_ = urunleri_oku()
+    r = d_[d_["barkod"].astype(str) == str(barkod).strip()]
+    if r.empty:
+        r = d_[d_["urun_adi"].astype(str).str.contains(str(barkod).strip(), case=False, regex=False)].head(1)
+    if r.empty:
+        return ["Bu barkod/ad sistemde bulunamadı."]
+    r = r.iloc[0]
+    kat = str(r["kategori"] or "")
+    b_ = str(r["barkod"])
+    out = [f"Ürün: {r['urun_adi']}", f"Barkod: {b_}", f"Tedarikçi kategorisi (tam yol): {kat or '—'}"]
+    em = pa.get("kategori_eslesme") or {}
+    p = [x.strip() for x in kat.split(">>>") if x.strip()]
+    bulunan = None
+    for n in range(len(p), 0, -1):
+        k = ">>>".join(p[:n])
+        if em.get(k):
+            bulunan = (k, em[k])
+            break
+    out.append(f"Tedarikçi-kategori eşleşmesi: {bulunan[0]} → ID {bulunan[1]}" if bulunan else "Tedarikçi-kategori eşleşmesi: YOK")
+    u = urun_kat_haritasi(pid).get(b_)
+    out.append(f"Başlığa göre ürün-bazlı eşleşme: ID {u}" if u else "Başlığa göre ürün-bazlı eşleşme: YOK")
+    ok = kat_ok_kumesi(pid)
+    out.append("Güvenlik kapısı: " + ("ÇALIŞTIRILMAMIŞ (ürün gönderilmez)" if ok is None else ("GEÇTİ" if b_ in ok else "GEÇEMEDİ (ürün gönderilmez)")))
+    red = kat_red_haritasi(pid).get(b_)
+    if red:
+        out.append("Kapı notu: " + ("tedarikçi eşleşmesi güvensiz, ürün-bazlı kullanılıyor" if red == "u" else "hiçbir eşleşme güvenli değil"))
+    son = kat_sec(pa, ayarlar, kat, pid, b_)
+    ad = ""
+    if son:
+        try:
+            for d in globals()[_KAT_YUKLEYICI[pid]](ayarlar):
+                if str(d["ID"]) == str(son):
+                    ad = d["yol"]
+                    break
+        except Exception:
+            pass
+    out.append(f"GİDECEĞİ KATEGORİ: {son or 'YOK (gönderilmeyecek)'} {('— ' + ad) if ad else ''}")
+    return out
+
+
 def kategori_esleme_editoru(pid):
     pa = pa_al(ayarlar, pid)
     df = urunleri_oku()
@@ -6015,6 +6058,25 @@ def kategori_esleme_editoru(pid):
         st.rerun()
     for r_ in (st.session_state.pop("tek_tus_rapor", None) or []):
         st.write("• " + r_)
+    if st.toggle("🔬 Tanı: bir ürün bu pazara hangi kategoriyle ve neden gidiyor?", key=f"tani_ac_{pid}"):
+        _bq = st.text_input("Ürün barkodu ya da adından bir parça", key=f"tani_q_{pid}")
+        if _bq.strip() and pid in _KAT_YUKLEYICI:
+            try:
+                for _l in kategori_tani(pid, _bq):
+                    st.write("• " + _l)
+            except Exception as e:
+                st.error(f"Hata: {e}")
+    if st.toggle("🧹 Baştan başla: bu pazarın TÜM kategori eşleşmelerini sil", key=f"sifirla_ac_{pid}"):
+        st.warning("Tedarikçi-kategori eşleşmeleri, başlığa göre ürün eşleşmeleri ve güvenlik kapısı onayları silinir. Sonra 🪄 TEK TUŞ ile temiz kurallarla yeniden kurulur. Pazar yerindeki ilanlara dokunulmaz.")
+        if st.checkbox("Evet, silmek istiyorum", key=f"sifirla_onay_{pid}") and gen(st.button, "🧹 Tüm kategori eşleşmelerini sil", key=f"sifirla_btn_{pid}"):
+            pa["kategori_eslesme"] = {}
+            ayar_yaz(ayarlar)
+            urun_kat_yaz(pid, {})
+            for _k in ("kat_red", "kat_ok"):
+                kv_yaz(f"{_k}:{pid}", [] if _k == "kat_ok" else {})
+            _KR_ONBELLEK.pop(pid, None)
+            _KO_ONBELLEK.pop(pid, None)
+            st.success("Silindi. Şimdi 🪄 TEK TUŞ'a basın.")
     esl_k = [k for k in adet.index if mevcut.get(k)]
     bos_k = [k for k in adet.index if not mevcut.get(k)]
     m1, m2, m3 = st.columns(3)
