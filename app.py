@@ -3773,14 +3773,62 @@ def kat_ok_kumesi(pid):
     return d
 
 
+_AGAC_ONB = {}
+_UA_ONB = {"t": 0, "d": {}}
+
+
+def pazar_agac(pid):
+    """Pazarın uç kategori ağacı + bağlam önhazırlığı + ID dizini (1 saat önbellek). Alınamazsa None (2 dk sonra yeniden dener)."""
+    t, v = _AGAC_ONB.get(pid, (0, None))
+    if time.time() - t > (3600 if v else 120):
+        try:
+            dug = globals()[_KAT_YUKLEYICI[pid]](ayarlar)
+            v = (dug, baglam_onhazirla(dug), {str(d["ID"]): j for j, d in enumerate(dug)})
+        except Exception:
+            v = None
+        _AGAC_ONB[pid] = (time.time(), v)
+    return v
+
+
+def urun_adi_bul(barkod):
+    if time.time() - _UA_ONB["t"] > 120 or not _UA_ONB["d"]:
+        try:
+            d_ = urunleri_oku()
+            _UA_ONB["d"] = dict(zip(d_["barkod"].astype(str), d_["urun_adi"].astype(str)))
+        except Exception:
+            pass
+        _UA_ONB["t"] = time.time()
+    return _UA_ONB["d"].get(str(barkod), "")
+
+
+def kat_dogru(pid, cid, ad, kat):
+    """Bu kategori bu ürüne CANLI olarak uyuyor mu? True/False; ağaç alınamazsa None."""
+    ag = pazar_agac(pid)
+    if ag is None:
+        return None
+    dug, on, idx = ag
+    j = idx.get(str(cid))
+    if j is None:
+        return False
+    T = kat_belirtec(ad) | kat_belirtec(str(kat or "").replace(">>>", " "))
+    return bool(urun_kat_uygun_mu(dug[j], on[j], T, ad))
+
+
 def kat_sec(pa, ayar, kategori, pid, barkod=None):
-    """GÖNDERİM için kategori: yalnızca güvenlik kapısından (kategori_dogrula) geçmiş ürünlere eşleşmiş kategori verilir.
-    Kapıdan geçmemiş / hiç doğrulanmamış ürünler kategorisiz sayılır (gönderilmez)."""
-    if barkod is not None:
-        ok = kat_ok_kumesi(pid)
-        if ok is None or str(barkod) not in ok:
-            return ""  # doğrulanmamış üründe varsayılan kategori DA kullanılmaz (yanlış kategoriye gitmesin)
-    return kat_sec_ham(pa, ayar, kategori, pid, barkod)
+    """GÖNDERİM için kategori. Her ürün için CANLI karar: önce ürün başlığından bulunan (ürün-bazlı) eşleşme, o uymuyorsa tedarikçi
+    kategorisi eşleşmesi; ikisi de ürün başlığıyla UYUMLU değilse kategori verilmez (ürün gönderilmez). Varsayılan kategori kullanılmaz."""
+    if barkod is None or pid not in _KAT_YUKLEYICI:
+        return kat_sec_ham(pa, ayar, kategori, pid, barkod)
+    ad = urun_adi_bul(barkod)
+    u = str(urun_kat_haritasi(pid).get(str(barkod), "") or "").strip()
+    v = str(kategori_id(pa, ayar, kategori, pid) or "").strip()
+    for cid, ham in ((u, True), (v, False)):
+        if not cid or (pid == "trendruum" and not objectid_mi(cid)):
+            continue
+        d = kat_dogru(pid, cid, ad, kategori)
+        if d is True or (d is None and ham):  # ağaç alınamadıysa yalnızca başlıktan bulunan kullanılır
+            return cid
+    return ""
 
 
 def kat_sec_ham(pa, ayar, kategori, pid, barkod=None):
@@ -5712,7 +5760,7 @@ def urun_baslik_esleme(pid, pa):
                                 "n11": n11_oto_dugumler, "ptt": ptt_oto_dugumler, "pazarama": pazarama_oto_dugumler}[pid](ayarlar)
                     d_ = urunleri_oku()
                     d_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
-                    bos = d_[[not kat_sec_ham(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(d_["kategori"], d_["barkod"])]]
+                    bos = d_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(d_["kategori"], d_["barkod"])]]
                     sonuc = urun_basligi_kategori_bul(bos, dugumler, gevsek=gevsek_)
                 st.session_state[f"ub_sonuc_{pid}"] = (len(bos), sonuc)
                 _bul = set(sonuc["barkod"].astype(str))
@@ -5966,8 +6014,10 @@ def kategori_tek_tus(pid):
     urun_kat_yaz(pid, ukh)
     ayar_yaz(ayarlar)
     # 3) kategorisiz ürünler: başlığa göre
+    _AGAC_ONB[pid] = (time.time(), (dug, on, idx))  # taze ağacı önbelleğe koy
+    _UA_ONB["t"] = 0
     s_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
-    bos = s_[[not kat_sec_ham(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(s_["kategori"], s_["barkod"])]]
+    bos = s_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(s_["kategori"], s_["barkod"])]]
     ozet["toplam_kategorisiz"] = len(bos)
     if len(bos):
         sonuc = urun_basligi_kategori_bul(bos, dug)
@@ -5976,10 +6026,21 @@ def kategori_tek_tus(pid):
             urun_kat_yaz(pid, ukh)
         ozet["yeni_u"] = len(sonuc)
         ozet["bulunamayan"] = len(bos) - len(sonuc)
-    # 4) güvenlik kapısı: kalan tüm atamaları ürün ürün doğrula; güvensizler gönderilmez
-    dg = kategori_dogrula(pid)
-    ozet["elenen"] = dg["red"]
-    st.session_state[f"dogrula_ornek_{pid}"] = dg["ornek"]
+    # 4) sonuç: stoklu ürünlerden kategorisi doğrulanamayanlar (gönderilmez) ve örnekleri
+    _UA_ONB["t"] = 0
+    ornek, elenen = [], 0
+    ukh_ = urun_kat_haritasi(pid)
+    for k_, b_, a_ in zip(s_["kategori"], s_["barkod"], s_["urun_adi"]):
+        if kat_sec(pa, ayarlar, k_, pid, b_):
+            continue
+        if kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_)):
+            elenen += 1
+            if len(ornek) < 60:
+                cid = kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_))
+                j = idx.get(str(cid))
+                ornek.append({"Ürün": str(a_)[:80], "Atanmış kategori": dug[j]["yol"][-80:] if j is not None else str(cid)})
+    ozet["elenen"] = elenen
+    st.session_state[f"dogrula_ornek_{pid}"] = ornek
     return ozet
 
 
@@ -6020,11 +6081,12 @@ def kategori_tani(pid, barkod):
     out.append(f"Tedarikçi-kategori eşleşmesi: {bulunan[0]} → ID {bulunan[1]}" if bulunan else "Tedarikçi-kategori eşleşmesi: YOK")
     u = urun_kat_haritasi(pid).get(b_)
     out.append(f"Başlığa göre ürün-bazlı eşleşme: ID {u}" if u else "Başlığa göre ürün-bazlı eşleşme: YOK")
-    ok = kat_ok_kumesi(pid)
-    out.append("Güvenlik kapısı: " + ("ÇALIŞTIRILMAMIŞ (ürün gönderilmez)" if ok is None else ("GEÇTİ" if b_ in ok else "GEÇEMEDİ (ürün gönderilmez)")))
-    red = kat_red_haritasi(pid).get(b_)
-    if red:
-        out.append("Kapı notu: " + ("tedarikçi eşleşmesi güvensiz, ürün-bazlı kullanılıyor" if red == "u" else "hiçbir eşleşme güvenli değil"))
+    v_ = str(kategori_id(pa, ayarlar, kat, pid) or "")
+    ad_t = str(r["urun_adi"])
+    for etiket, cid in (("Ürün-bazlı (başlıktan)", u), ("Tedarikçi-kategori", v_)):
+        if cid:
+            d_k = kat_dogru(pid, cid, ad_t, kat)
+            out.append(f"Canlı doğrulama — {etiket} ID {cid}: " + ("UYUYOR" if d_k else ("DOĞRULANAMADI (ağaç alınamadı)" if d_k is None else "UYMUYOR (kullanılmaz)")))
     son = kat_sec(pa, ayarlar, kat, pid, b_)
     ad = ""
     if son:
@@ -7080,16 +7142,8 @@ def toplu_urun_paneli(pid):
             if _oe and _oe[0]:
                 st.warning(f"⚠️ {sum(_oe[0].values()):,} zorunlu özellik eksikliği yüzünden bazı ürünler GÖNDERİLMEYECEK (N11 zaten reddederdi). "
                            "Eksik özellikler (kaç üründe, örnek stok kodu): " + "; ".join(f"{k}: {n} ({_oe[1].get(k, '')})" for k, n in sorted(_oe[0].items(), key=lambda x: -x[1])[:8]))
-        if pid in _KAT_YUKLEYICI:
-            _ok = kat_ok_kumesi(pid)
-            if _ok is None:
-                st.error("🛡️ Güvenlik kapısı henüz çalıştırılmadı: bu pazara kategorisi doğrulanmamış ürün GÖNDERİLMEZ. "
-                         "Önce 'Kategori eşleştirme' ekranında 🪄 TEK TUŞ'a basın.")
-            else:
-                _bek = int((~df["barkod"].astype(str).isin(_ok)).sum()) if "barkod" in df.columns else 0
-                if _bek:
-                    st.info(f"🛡️ {_bek:,} ürün güvenlik kapısı onayı almadığı için bu pazara gönderilmeyecek (kategorisi yok ya da güvenilir değil). "
-                            "Yeni ürün geldiyse 'Kategori eşleştirme' → 🪄 TEK TUŞ ile yeniden doğrulayın.")
+        if pid in _KAT_YUKLEYICI and pazar_agac(pid) is None:
+            st.warning("⚠️ Bu pazarın kategori ağacı şu an alınamadı; yalnızca ürün başlığından bulunmuş eşleşmeler kullanılır, tedarikçi kategorisi eşleşmeleri gönderilmez.")
         if pid == "hb":
             _he = st.session_state.get("hb_oz_eksik")
             if _he and _he[0]:
