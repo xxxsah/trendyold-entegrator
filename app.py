@@ -2567,6 +2567,18 @@ def hb_ozellik_semasi(ayar, cid):
     return sonuc
 
 
+def hb_barkod(kod, pa, merchant, uret=True):
+    """Geçerli (gerçek) barkodu olmayan ürünlere SATICIYA ÖZEL barkod üretir. Kod aynı olsa bile her satıcıda farklı çıkar;
+    böylece Hepsiburada başka satıcıların aynı barkodla açtığı (belki yanlış kategorili) ürün kartına yapıştırmaz. Gerçek barkodlar aynen kalır."""
+    g = gecerli_barkod(kod)
+    if g:
+        return g
+    if pa.get("barkod_benzersiz", True) and merchant:
+        h = int(hashlib.md5(f"{merchant}|{kod}".encode()).hexdigest(), 16) % 10**9
+        return f"869{h:09d}"
+    return sabit_barkod(kod, uret)
+
+
 def hb_urun_listesi(df, ayar):
     """Hepsiburada 'Urun Bilgisi Gonderme' (POST /product/api/products/import) bicimi:
     [{categoryId, merchant, attributes:{merchantSku, VaryantGroupID, Barcode, UrunAdi, UrunAciklamasi, Marka,
@@ -2603,7 +2615,7 @@ def hb_urun_listesi(df, ayar):
     for r in kayitlar_:
         gorsel = https_yap(str(r.get("gorsel", "")).strip())
         kod = str(r["barkod"]).strip()
-        barkod = sabit_barkod(kod, uret)
+        barkod = hb_barkod(kod, pa, merchant, uret)
         fiyat = round(_f(r.get("satis_fiyati")), 2)
         cat = kat_sec(pa, ayar, r.get("kategori"), "hb", r.get("barkod"))
         marka = tedarikci_marka(ayar, r.get("tedarikci"), "hb", "marka", marka_gen)
@@ -6218,6 +6230,8 @@ def pazar_ayar_formu(pid):
         if pid in ("trendruum", "ptt", "hb"):
             yeni["gecici_barkod"] = st.checkbox("Geçerli barkodu olmayan ürünlere kalıcı geçici barkod üret (869…)", value=bool(pa.get("gecici_barkod", True)))
         if pid == "hb":
+            yeni["barkod_benzersiz"] = st.checkbox("Geçerli barkodu olmayan ürünlere SATICIYA ÖZEL barkod üret (önerilir)", value=bool(pa.get("barkod_benzersiz", True)),
+                                                   help="Hepsi Bayi/Colezium kodlarından üretilen barkodlar tüm bayilerde aynı olur; Hepsiburada ürününüzü başka bayinin (yanlış kategorili) kartına bağlayabilir. Açıkken barkodlar size özel olur ve yeni, doğru kategorili kart açılır.")
             h1, h2 = st.columns(2)
             yeni["garanti"] = int(h1.number_input("Garanti süresi (ay)", 0, 120, _i(pa.get("garanti"), 24)))
             yeni["kg"] = h2.number_input("Ağırlık (kg)", 0.01, 500.0, _f(pa.get("kg"), 1.0) or 1.0, 0.1)
