@@ -5987,9 +5987,22 @@ def kategori_tani(pid, barkod):
     """Bir ürünün bu pazara hangi kategoriyle, NEDEN gideceğini adım adım açıklar."""
     pa = pa_al(ayarlar, pid)
     d_ = urunleri_oku()
-    r = d_[d_["barkod"].astype(str) == str(barkod).strip()]
+    q = str(barkod).strip()
+    r = d_[d_["barkod"].astype(str) == q]
+    if r.empty:  # panel kodu 'HS7858928138' iken pazar yerindeki barkod '7858928138' ya da üretilmiş '869…' olabilir
+        r = d_[d_["barkod"].astype(str).str.upper().isin([q.upper(), "HS" + q])]
+    if r.empty and q.isdigit():
+        r = d_[d_["barkod"].astype(str).str.endswith(q)]
+    if r.empty and q.isdigit():
+        merchant = kimlik(ayarlar, "hb_merchant_id")
+        uret_ = pa_al(ayarlar, "hb")
+        hb_b = d_["barkod"].astype(str).map(lambda k: hb_barkod(k, uret_, merchant, True) or "")
+        r = d_[hb_b == q]
+        if r.empty:
+            gb = d_["barkod"].astype(str).map(lambda k: sabit_barkod(k, True) or "")
+            r = d_[gb == q]
     if r.empty:
-        r = d_[d_["urun_adi"].astype(str).str.contains(str(barkod).strip(), case=False, regex=False)].head(1)
+        r = d_[d_["urun_adi"].astype(str).str.contains(q, case=False, regex=False)].head(1)
     if r.empty:
         return ["Bu barkod/ad sistemde bulunamadı."]
     r = r.iloc[0]
@@ -6023,6 +6036,18 @@ def kategori_tani(pid, barkod):
         except Exception:
             pass
     out.append(f"GİDECEĞİ KATEGORİ: {son or 'YOK (gönderilmeyecek)'} {('— ' + ad) if ad else ''}")
+    if pid == "hb":
+        try:
+            liste, atl = hb_urun_listesi(pd.DataFrame([r]), ayarlar)
+            if liste:
+                u = liste[0]
+                out.append("Hepsiburada'ya GİDECEK ham veri → categoryId: " + str(u["categoryId"]) + " | barkod: " + str(u["attributes"].get("Barcode")) +
+                           " | merchantSku: " + str(u["attributes"].get("merchantSku")))
+                out.append("Gönderilecek özellikler: " + json.dumps({k: v for k, v in u["attributes"].items() if k not in ("UrunAciklamasi", "Image1")}, ensure_ascii=False)[:900])
+            else:
+                out.append("Hepsiburada listesine ALINMADI (görsel/fiyat/barkod/kategori/marka eksik ya da güvenlik kapısı onaylamadı) → bu ürün gönderilmez.")
+        except Exception as e:
+            out.append(f"Ham veri hazırlanamadı: {e}")
     return out
 
 
