@@ -2542,6 +2542,31 @@ def hb_baslik_temizle(ad, ayar):
     return " ".join(parca) or str(ad)
 
 
+_HB_OZ = {}
+
+
+def hb_ozellik_semasi(ayar, cid):
+    """Kategorinin özellik listesi (Hepsiburada): {ad_norm: {"id", "ad", "zorunlu", "grup"}} ya da None (alınamadı). Başarılılar 6 sa, hatalar 10 dk önbellekte."""
+    o = _HB_OZ.get(str(cid))
+    if o and time.time() - o[0] < (6 * 3600 if o[1] is not None else 600):
+        return o[1]
+    sonuc = None
+    try:
+        kod, j, _ = hb_kategori_sema(ayar, cid)
+        veri = j.get("data", j) if isinstance(j, dict) else None
+        if kod == 200 and isinstance(veri, dict):
+            sonuc = {}
+            for grup in ("baseAttributes", "attributes", "variantAttributes"):
+                for it in (veri.get(grup) or []):
+                    if isinstance(it, dict) and it.get("id"):
+                        ad = str(it.get("name") or it["id"])
+                        sonuc[_kat_ad_norm(ad)] = {"id": str(it["id"]), "ad": ad, "zorunlu": bool(it.get("mandatory")), "grup": grup}
+    except Exception:
+        sonuc = None
+    _HB_OZ[str(cid)] = (time.time(), sonuc)
+    return sonuc
+
+
 def hb_urun_listesi(df, ayar):
     """Hepsiburada 'Urun Bilgisi Gonderme' (POST /product/api/products/import) bicimi:
     [{categoryId, merchant, attributes:{merchantSku, VaryantGroupID, Barcode, UrunAdi, UrunAciklamasi, Marka,
@@ -2561,7 +2586,21 @@ def hb_urun_listesi(df, ayar):
     kg = _f(pa.get("kg"), 1.0) or 1.0
     uret = bool(pa.get("gecici_barkod", True))
     liste, atlanan = [], 0
-    for r in kayit_listesi(df):
+    kayitlar_ = kayit_listesi(df)
+    # kategorilerin özellik şemaları (önbellekte yoksa en fazla ~25 sn; yetişmeyen şemasız devam eder)
+    from concurrent.futures import ThreadPoolExecutor as _TPE, as_completed as _ac
+    _kats = sorted({str(kat_sec(pa, ayar, r.get("kategori"), "hb", r.get("barkod"))) for r in kayitlar_} - {""})
+    _sem = {}
+    _ex = _TPE(max_workers=8)
+    _fs = {_ex.submit(hb_ozellik_semasi, ayar, c): c for c in _kats}
+    try:
+        for _f_ in _ac(_fs, timeout=25):
+            _sem[_fs[_f_]] = _f_.result()
+    except Exception:
+        pass
+    _ex.shutdown(wait=False, cancel_futures=True)
+    eksik_say, eksik_ornek = Counter(), {}
+    for r in kayitlar_:
         gorsel = https_yap(str(r.get("gorsel", "")).strip())
         kod = str(r["barkod"]).strip()
         barkod = sabit_barkod(kod, uret)
@@ -2589,7 +2628,20 @@ def hb_urun_listesi(df, ayar):
                 oz.setdefault(_bk, str(r["beden"]).strip())
             if _rk and str(r.get("renk") or "").strip():
                 oz.setdefault(_rk, str(r["renk"]).strip())
+        sema = _sem.get(str(cat))
+        if sema:  # kategorinin KENDİ özellik adlarıyla renk/beden ve zorunlu eksikleri doldur
+            def _bul(*kelimeler):
+                return next((v for k, v in sema.items() if v["grup"] != "baseAttributes" and any(w in k for w in kelimeler)), None)
+            for deger, anahtarlar in ((str(r.get("renk") or "").strip(), ("renk", "color")), (str(r.get("beden") or "").strip(), ("beden", "numara", "size"))):
+                a_ = _bul(*anahtarlar) if deger else None
+                if a_:
+                    oz[a_["id"]] = deger
+            for v in sema.values():
+                if v["zorunlu"] and v["grup"] != "baseAttributes" and v["id"] not in oz:
+                    eksik_say[v["ad"]] += 1
+                    eksik_ornek.setdefault(v["ad"], kod)
         liste.append({"categoryId": int(cat) if str(cat).isdigit() else cat, "merchant": merchant, "attributes": oz})
+    st.session_state["hb_oz_eksik"] = (dict(eksik_say), eksik_ornek)
     return liste, atlanan
 
 
@@ -3661,10 +3713,10 @@ def kategori_dogrula(pid):
     idx = {str(d["ID"]): j for j, d in enumerate(dug)}
     d_ = urunleri_oku()
     ukh = urun_kat_haritasi(pid)
-    red, ornek, kontrol = {}, [], 0
+    red, ornek, kontrol, gecenler = {}, [], 0, []
     for b_, ad_, kat_ in zip(d_["barkod"].astype(str), d_["urun_adi"].astype(str), d_["kategori"].fillna("").astype(str)):
         ana = kat_.split(">>>")[0].strip()
-        v = str((pa.get("kategori_eslesme") or {}).get(ana) or "").strip()
+        v = kategori_id(pa, ayarlar, kat_, pid)
         u = str(ukh.get(b_, "") or "").strip()
         if not v and not u:
             continue
@@ -3677,10 +3729,12 @@ def kategori_dogrula(pid):
             return urun_kat_uygun_mu(dug[j], on[j], T, ad_)
         kontrol += 1
         if v and gecerli(v):
+            gecenler.append(b_)
             continue
         if u and gecerli(u):
             if v:
                 red[b_] = "u"
+            gecenler.append(b_)
             continue
         red[b_] = "x"
         if len(ornek) < 60:
@@ -3689,10 +3743,35 @@ def kategori_dogrula(pid):
             ornek.append({"Ürün": ad_[:80], "Atanmış kategori": dug[j]["yol"][-80:] if j is not None else str(cid)})
     kv_yaz(f"kat_red:{pid}", red)
     _KR_ONBELLEK[pid] = (time.time(), red)
-    return {"kontrol": kontrol, "red": sum(1 for x in red.values() if x == "x"), "ornek": ornek}
+    kv_yaz(f"kat_ok:{pid}", gecenler)
+    _KO_ONBELLEK[pid] = (time.time(), set(gecenler))
+    return {"kontrol": kontrol, "red": sum(1 for x in red.values() if x == "x"), "ornek": ornek, "gecen": len(gecenler)}
+
+
+_KO_ONBELLEK = {}
+
+
+def kat_ok_kumesi(pid):
+    """Güvenlik kapısından GEÇMİŞ barkodlar (kategori_dogrula çalıştırılmadıysa None)."""
+    t, d = _KO_ONBELLEK.get(pid, (0, None))
+    if time.time() - t > 30:
+        v = kv_oku(f"kat_ok:{pid}", None)
+        d = set(map(str, v)) if isinstance(v, list) else None
+        _KO_ONBELLEK[pid] = (time.time(), d)
+    return d
 
 
 def kat_sec(pa, ayar, kategori, pid, barkod=None):
+    """GÖNDERİM için kategori: yalnızca güvenlik kapısından (kategori_dogrula) geçmiş ürünlere eşleşmiş kategori verilir.
+    Kapıdan geçmemiş / hiç doğrulanmamış ürünler kategorisiz sayılır (gönderilmez)."""
+    if barkod is not None:
+        ok = kat_ok_kumesi(pid)
+        if ok is None or str(barkod) not in ok:
+            return str(pa.get("category_id") or "").strip() if pa.get("varsayilan_kategori_kullan") else ""
+    return kat_sec_ham(pa, ayar, kategori, pid, barkod)
+
+
+def kat_sec_ham(pa, ayar, kategori, pid, barkod=None):
     """Eslesmis kategori ID'si (önce tedarikçi kategorisi eşleşmesi, sonra ürün başlığından bulunan ürün-bazlı eşleşme);
     yoksa varsayilan SADECE 'varsayilan kategoriyi kullan' acikken. 'Güvenlik kapısı' (kategori_dogrula) güvensiz bulduğu ürünlere kategori vermez."""
     bayrak = kat_red_haritasi(pid).get(str(barkod)) if barkod is not None else None
@@ -3710,9 +3789,21 @@ def kat_sec(pa, ayar, kategori, pid, barkod=None):
     return ""
 
 
+def yol_anahtari(kategori, n=None):
+    """'A >>> B >>> C' → 'A>>>B>>>C' (boşluksuz, ilk n parça)."""
+    p = [x.strip() for x in str(kategori or "").split(">>>") if x.strip()]
+    return ">>>".join(p if n is None else p[:n])
+
+
 def kategori_id(pa, ayar, kategori, pid):
     ana = str(kategori or "").split(">>>")[0].strip()
-    v = (pa.get("kategori_eslesme") or {}).get(ana)
+    em = pa.get("kategori_eslesme") or {}
+    p = [x.strip() for x in str(kategori or "").split(">>>") if x.strip()]
+    for n in range(len(p), 1, -1):  # önce EN ÖZEL (en derin) tedarikçi kategori yolu, sonra daha genel
+        v = em.get(">>>".join(p[:n]))
+        if v:
+            return str(v).strip()
+    v = em.get(ana)
     if not v and pid == "trendruum":  # eski sürümden kalan eşleştirme
         v = (ayar.get("kategori_eslesme") or {}).get(ana)
     return str(v).strip() if v else ""
@@ -5609,7 +5700,7 @@ def urun_baslik_esleme(pid, pa):
                                 "n11": n11_oto_dugumler, "ptt": ptt_oto_dugumler, "pazarama": pazarama_oto_dugumler}[pid](ayarlar)
                     d_ = urunleri_oku()
                     d_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
-                    bos = d_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(d_["kategori"], d_["barkod"])]]
+                    bos = d_[[not kat_sec_ham(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(d_["kategori"], d_["barkod"])]]
                     sonuc = urun_basligi_kategori_bul(bos, dugumler, gevsek=gevsek_)
                 st.session_state[f"ub_sonuc_{pid}"] = (len(bos), sonuc)
                 _bul = set(sonuc["barkod"].astype(str))
@@ -5823,7 +5914,7 @@ def kategori_tek_tus(pid):
     esl = dict(pa.get("kategori_eslesme") or {})
     for ted, cid in list(esl.items()):
         j = idx.get(str(cid))
-        if j is None:
+        if j is None or ">>>" in ted:
             continue
         if not (ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(ted))):
             esl.pop(ted)
@@ -5850,12 +5941,21 @@ def kategori_tek_tus(pid):
         if i_ and g_ == "yuksek" and j is not None and ptt_kategori_uyumu(k, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(k)):
             esl[k] = str(i_)
             ozet["yeni_k"] += 1
+    # 2b) ALT KATEGORİ YOLLARI: tedarikçinin her tam kategori yolu (ör. 'ELEKTRONİK>>>Cep Telefonu>>>Oto Aksesuarları') için tek karar
+    yollar = Counter(yol_anahtari(k) for k in d_["kategori"].fillna("").astype(str) if k.count(">>>") >= 1)
+    yeni_yol = [y for y in yollar if y and y not in esl]
+    if yeni_yol:
+        pdf = pd.DataFrame({"barkod": yeni_yol, "urun_adi": [y.replace(">>>", " ") for y in yeni_yol], "kategori": ""})
+        sy = urun_basligi_kategori_bul(pdf, dug)
+        for b_, cid in zip(sy["barkod"], sy["id"]):
+            esl[str(b_)] = str(cid)
+            ozet["yeni_k"] += 1
     pa["kategori_eslesme"] = esl
     urun_kat_yaz(pid, ukh)
     ayar_yaz(ayarlar)
     # 3) kategorisiz ürünler: başlığa göre
     s_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
-    bos = s_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(s_["kategori"], s_["barkod"])]]
+    bos = s_[[not kat_sec_ham(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(s_["kategori"], s_["barkod"])]]
     ozet["toplam_kategorisiz"] = len(bos)
     if len(bos):
         sonuc = urun_basligi_kategori_bul(bos, dug)
@@ -6879,6 +6979,22 @@ def toplu_urun_paneli(pid):
             if _oe and _oe[0]:
                 st.warning(f"⚠️ {sum(_oe[0].values()):,} zorunlu özellik eksikliği yüzünden bazı ürünler GÖNDERİLMEYECEK (N11 zaten reddederdi). "
                            "Eksik özellikler (kaç üründe, örnek stok kodu): " + "; ".join(f"{k}: {n} ({_oe[1].get(k, '')})" for k, n in sorted(_oe[0].items(), key=lambda x: -x[1])[:8]))
+        if pid in _KAT_YUKLEYICI:
+            _ok = kat_ok_kumesi(pid)
+            if _ok is None:
+                st.error("🛡️ Güvenlik kapısı henüz çalıştırılmadı: bu pazara kategorisi doğrulanmamış ürün GÖNDERİLMEZ. "
+                         "Önce 'Kategori eşleştirme' ekranında 🪄 TEK TUŞ'a basın.")
+            else:
+                _bek = int((~df["barkod"].astype(str).isin(_ok)).sum()) if "barkod" in df.columns else 0
+                if _bek:
+                    st.info(f"🛡️ {_bek:,} ürün güvenlik kapısı onayı almadığı için bu pazara gönderilmeyecek (kategorisi yok ya da güvenilir değil). "
+                            "Yeni ürün geldiyse 'Kategori eşleştirme' → 🪄 TEK TUŞ ile yeniden doğrulayın.")
+        if pid == "hb":
+            _he = st.session_state.get("hb_oz_eksik")
+            if _he and _he[0]:
+                st.warning("⚠️ Hepsiburada'nın bu kategoriler için ZORUNLU istediği ama XML'de karşılığı olmayan özellikler (kaç üründe, örnek stok kodu): "
+                           + "; ".join(f"{k}: {n} ({_he[1].get(k, '')})" for k, n in sorted(_he[0].items(), key=lambda x: -x[1])[:10])
+                           + ". Bu ürünler Hepsiburada'da 'eksik bilgi' olarak bekler.")
         with st.expander(f"🧭 Kategori kontrolü: hangi ürünler hangi {PAZAR_AD.get(pid, pid)} kategorisine gidecek?", expanded=True):
             if gen(st.button, "Kontrol tablosunu hazırla", key=f"kat_kontrol_btn_{pid}"):
                 try:
