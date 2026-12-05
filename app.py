@@ -5631,7 +5631,30 @@ def urun_kat_uygun_mu(d, on_j, T, baslik):
         return False
     if baglam_uygun(on_j, T):
         return True
-    return bool(on_j[3]) and _tam_kelime_var(d["yol"], set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))))
+    _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik)))
+    if on_j[3] and _tam_kelime_var(d["yol"], _kel):
+        return True
+    return tip_kurali_uygun(d, T, _kel)
+
+
+def _cinsiyet_kumesi(T):
+    return {t for t in T if t in CINSIYET_KELIME} - {"genel", "unise"}
+
+
+def tip_kurali_uygun(d, T, kel):
+    """ÜRÜN TİPİ kuralı (Metentegre gibi): kategori adı ('Küpe', 'Mont', 'Vida') başlıkta TAM kelime olarak geçiyorsa,
+    üst kategorileri başlıkta geçmese de kabul edilir; ancak cinsiyet çelişmemeli (erkek ürünü 'Kadın Takı > Küpe'ye gitmez)."""
+    son = d.get("son")
+    if not son or not son <= T:
+        return False
+    if sum(len(t) for t in son) < 4 or not _tam_kelime_var(d["yol"], kel):
+        return False
+    if len(_kat_kelimeler(str(d["yol"]).split(">")[-1])) > 3:
+        return False
+    pc, kc = _cinsiyet_kumesi(T), _cinsiyet_kumesi(d.get("tum") or set())
+    if pc and kc and not (pc & kc):
+        return False
+    return True
 
 
 def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
@@ -5646,22 +5669,37 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
     _on = baglam_onhazirla(dugumler)
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
         T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
-        _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad)))
+        _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad))) | set(re.findall(r"[a-z0-9]+", _kat_ad_norm(kat.split(">>>")[-1])))
+        _pc = _cinsiyet_kumesi(T)
         sayac = {}
         for t in T:
             for i in indeks.get(t, ()):
                 sayac[i] = sayac.get(i, 0) + 1
-        en, en_puan = None, -1e9
+        en, en_puan, en_tip, aday0 = None, -1e9, False, []
         for i, c in sayac.items():
             d = dugumler[i]
             if c != len(d["son"]):
                 continue
+            tip = False
             if not baglam_uygun(_on[i], T):
-                if not (((gevsek and _on[i][2]) or _on[i][3]) and _tam_kelime_var(d["yol"], _kel)):
+                if ((gevsek and _on[i][2]) or _on[i][3]) and _tam_kelime_var(d["yol"], _kel):
+                    pass
+                elif tip_kurali_uygun(d, T, _kel):
+                    tip = True
+                else:
                     continue
-            puan = len(d["son"]) * 10 + len(d["tum"] & T) * 2 - len(d["yol"]) / 1000.0
+            _kc = _cinsiyet_kumesi(d["tum"])
+            puan0 = len(d["son"]) * 10 + len(d["tum"] & T) * 2 + (4 if (_pc and _kc and _pc & _kc) else 0) - (3 if (_kc and not _pc) else 0)
+            puan = puan0 - len(d["yol"]) / 1000.0
+            if tip:
+                aday0.append((puan0, d["yol"]))
             if puan > en_puan:
-                en, en_puan = d, puan
+                en, en_puan, en_tip = d, puan, tip
+        if en is not None and en_tip:  # birden çok eşit güçte farklı 'tip' adayı varsa tahmin yürütme, gönderme
+            _p0 = [p for p, _ in aday0 if p == max(x for x, _ in aday0)]
+            _ust = {y.rsplit(">", 1)[0] for p, y in aday0 if p == max(x for x, _ in aday0)}
+            if len(_p0) > 1 and len(_ust) > 1:
+                en = None
         if en is not None:
             satirlar.append({"barkod": barkod, "baslik": ad, "id": str(en["ID"]), "yol": en["yol"]})
     return pd.DataFrame(satirlar, columns=["barkod", "baslik", "id", "yol"])
@@ -6107,7 +6145,7 @@ def kategori_tani(pid, barkod):
                            " | merchantSku: " + str(u["attributes"].get("merchantSku")))
                 out.append("Gönderilecek özellikler: " + json.dumps({k: v for k, v in u["attributes"].items() if k not in ("UrunAciklamasi", "Image1")}, ensure_ascii=False)[:900])
             else:
-                out.append("Hepsiburada listesine ALINMADI (görsel/fiyat/barkod/kategori/marka eksik ya da güvenlik kapısı onaylamadı) → bu ürün gönderilmez.")
+                out.append("Hepsiburada listesine ALINMADI (görsel/fiyat/barkod/kategori/marka eksik ya da canlı doğrulama onaylamadı) → bu ürün gönderilmez.")
         except Exception as e:
             out.append(f"Ham veri hazırlanamadı: {e}")
     return out
