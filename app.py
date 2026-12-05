@@ -896,6 +896,40 @@ def bayi_fiyat_alani(kolonlar, secili):
     return adaylar[0] if adaylar else None
 
 
+def genel_beden_alani(df, kodk):
+    """'variants' yapısı olmayan tedarikçi XML'leri (örn. çorap): adında beden/numara/size/ölçü geçen düz alandan _beden (ve renk alanından _renk) doldurur.
+    Alan yoksa başlıktaki '36-40', 'Standart', 'Tek Ebat' gibi ifadelerden bulur. Satır/barkod sayısı DEĞİŞMEZ."""
+    bk = rk = None
+    for c in df.columns:
+        cl = str(c).lower()
+        if any(x in cl for x in ("beden", "numara", "size", "olcu", "ölçü", "ebat")) and "." not in cl.replace("product.", ""):
+            bk = bk or c
+        if any(x in cl for x in ("renk", "color", "colour")):
+            rk = rk or c
+    if bk is None:  # iç içe ama varyant olmayan (özellik) alanları da dene
+        for c in df.columns:
+            cl = str(c).lower()
+            if any(x in cl for x in ("beden", "numara", "size", "olcu", "ölçü", "ebat")):
+                bk = c
+                break
+    d = df.copy()
+    ad_k = next((c for c in df.columns if str(c).lower() in ("name", "urun_adi", "title", "urunadi", "productname", "baslik")), None)
+
+    def _b(i):
+        v = str(d.iloc[i][bk]).strip() if bk else ""
+        if v and v.lower() not in ("nan", "none", "0"):
+            return v.replace("|", ",")
+        if ad_k:
+            m = re.search(r"\b(\d{2}\s*[-/]\s*\d{2})\b|\b(standart|tek ebat|std)\b", str(d.iloc[i][ad_k]), flags=re.I)
+            if m:
+                return (m.group(1) or m.group(2)).replace(" ", "")
+        return ""
+    d["_beden"] = [_b(i) for i in range(len(d))]
+    d["_renk"] = [(str(d.iloc[i][rk]).strip() if rk and str(d.iloc[i][rk]).strip().lower() not in ("renkli", "renksiz", "nan", "none") else "") for i in range(len(d))]
+    d["_grup"] = d[kodk].astype(str) if kodk in d.columns else ""
+    return d
+
+
 def varyantlari_ayir(df, harita):
     """Tedarikçi XML'inde bir ürün satırındaki varyantlar '|' ile birleşik gelir (barkod 'A|B', stok '65|436', Beden 'S|M').
     Çok varyantlı satırı varyant başına ayrı satıra böler (barkod/stok/ad varyanta göre) ve her satıra
@@ -919,7 +953,7 @@ def varyantlari_ayir(df, harita):
         elif kuyruk in ("stock", "variantstock", "quantity", "variantquantity"):
             st_ = c
     if not degerler and not vb:
-        return df
+        return genel_beden_alani(df, kodk)
     BEDEN = ("beden", "numara", "size", "olcu", "ölçü", "boyut")
     RENK = ("renk", "color", "colour")
 
