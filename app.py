@@ -6136,6 +6136,22 @@ def kategori_tani(pid, barkod):
         except Exception:
             pass
     out.append(f"GİDECEĞİ KATEGORİ: {son or 'YOK (gönderilmeyecek)'} {('— ' + ad) if ad else ''}")
+    if not son and pid in _KAT_YUKLEYICI:
+        try:
+            out.append(f"Stok: {r.get('stok')} (tek tuş yalnızca stoğu 0'dan büyük ürünleri tarar)")
+            dug_ = globals()[_KAT_YUKLEYICI[pid]](ayarlar)
+            out.append(f"Pazar kategori ağacı: {len(dug_):,} uç kategori yüklü.")
+            on_ = baglam_onhazirla(dug_)
+            T_ = kat_belirtec(ad_t) | kat_belirtec(kat.replace(">>>", " "))
+            kel_ = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad_t))) | set(re.findall(r"[a-z0-9]+", _kat_ad_norm(kat.split(">>>")[-1])))
+            sonkel = _kat_ad_norm(p[-1]) if p else ""
+            adaylar = [(j, d) for j, d in enumerate(dug_) if sonkel and sonkel in _kat_ad_norm(str(d["yol"]).split(">")[-1])]
+            out.append(f"Adında '{sonkel}' geçen pazar kategorisi: {len(adaylar)} adet. İlk 8'i ve neden olmadığı:")
+            for j, d in adaylar[:8]:
+                out.append(f"   – {d['yol'][-80:]} | adı⊆başlık: {d['son'] <= T_} | bağlam: {baglam_uygun(on_[j], T_)} | nadir: {bool(on_[j][3])} | "
+                           f"tip kuralı: {tip_kurali_uygun(d, T_, kel_)} | cinsiyet: {_cinsiyet_kumesi(d['tum'])}")
+        except Exception as e:
+            out.append(f"Ayrıntılı teşhis alınamadı: {e}")
     if pid == "hb":
         try:
             liste, atl = hb_urun_listesi(pd.DataFrame([r]), ayarlar)
