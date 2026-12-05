@@ -2613,6 +2613,54 @@ def hb_barkod(kod, pa, merchant, uret=True):
     return sabit_barkod(kod, uret)
 
 
+_HB_DEG = {}
+
+
+def hb_ozellik_degerleri(ayar, cid, aid):
+    """HB'nin bu kategori+özellik için kabul ettiği değer listesi (liste boş ise [] — alınamadı). 6 sa / hata 10 dk önbellek. En iyi çaba: birkaç adres biçimi denenir."""
+    k = (str(cid), str(aid))
+    o = _HB_DEG.get(k)
+    if o and time.time() - o[0] < (6 * 3600 if o[1] else 600):
+        return o[1]
+    deg = []
+    tb = hb_katalog_taban(ayar)
+    for url in (f"{tb}/categories/{urllib.parse.quote(str(cid), safe='')}/attribute/{urllib.parse.quote(str(aid), safe='')}/values?version=1&page=0&size=1000",
+                f"{tb}/categories/{urllib.parse.quote(str(cid), safe='')}/attributes/{urllib.parse.quote(str(aid), safe='')}/values?page=0&size=1000"):
+        try:
+            r = http("GET", url, headers=hb_header(ayar), timeout=20, tries=1)
+            if r.status_code != 200:
+                continue
+            j = r.json()
+            veri = j.get("data", j) if isinstance(j, dict) else j
+            if isinstance(veri, dict):
+                veri = veri.get("values") or veri.get("content") or veri.get("data") or []
+            for it in (veri or []):
+                v = it.get("value") or it.get("name") if isinstance(it, dict) else it
+                if v:
+                    deg.append(str(v))
+            if deg:
+                break
+        except Exception:
+            continue
+    _HB_DEG[k] = (time.time(), deg)
+    return deg
+
+
+def hb_deger_sec(istenen, degerler, yedekler=()):
+    """İstenen değere en uygun HB listesi değeri: tam eşleşme, sonra yedekler (Standart, Tek Ebat…), yoksa ilk içeren; liste yoksa istenen/ilk yedek."""
+    if not degerler:
+        return istenen or (yedekler[0] if yedekler else "")
+    n = {_kat_ad_norm(v): v for v in degerler}
+    for aday in ([istenen] if istenen else []) + list(yedekler):
+        if _kat_ad_norm(aday) in n:
+            return n[_kat_ad_norm(aday)]
+    if istenen:
+        for k_, v in n.items():
+            if _kat_ad_norm(istenen) in k_:
+                return v
+    return ""
+
+
 RENK_SOZLUK = {"siyah": "Siyah", "beyaz": "Beyaz", "kirmizi": "Kırmızı", "mavi": "Mavi", "lacivert": "Lacivert", "yesil": "Yeşil", "sari": "Sarı",
                "pembe": "Pembe", "mor": "Mor", "gri": "Gri", "kahverengi": "Kahverengi", "bej": "Bej", "turuncu": "Turuncu", "bordo": "Bordo",
                "krem": "Krem", "gumus": "Gümüş", "altin": "Altın", "ekru": "Ekru", "haki": "Haki", "turkuaz": "Turkuaz"}
@@ -2631,6 +2679,7 @@ def hb_urun_listesi(df, ayar):
     [{categoryId, merchant, attributes:{merchantSku, VaryantGroupID, Barcode, UrunAdi, UrunAciklamasi, Marka,
     GarantiSuresi, kg, tax_vat_rate, price, stock, Image1..}}] -- dosya (integrator.json) olarak yuklenir."""
     hb_urun_adresi(ayar)
+    _t_deg = time.time()
     pa = pa_al(ayar, "hb")
     merchant = kimlik(ayar, "hb_merchant_id")
     if not merchant:
@@ -2699,10 +2748,18 @@ def hb_urun_listesi(df, ayar):
                     _bv = _m.group(1).replace(" ", "") if _m else "Standart"
                 if not _rv and _ra and _ra["zorunlu"]:
                     _rv = renk_basliktan(ad)
-            for deger, anahtarlar in ((_rv, ("renk", "color")), (_bv, ("beden", "numara", "size"))):
+            for deger, anahtarlar, yed in ((_rv, ("renk", "color"), ("Çok Renkli", "Karışık", "Renkli")), (_bv, ("beden", "numara", "size"), ("Standart", "Tek Ebat", "Tek Beden", "Std", "Standart Beden"))):
                 a_ = _bul(*anahtarlar) if deger else None
                 if a_:
-                    oz[a_["id"]] = deger
+                    if True:
+                        try:
+                            _dl = hb_ozellik_degerleri(ayar, cat, a_["id"]) if time.time() - _t_deg < 40 else []
+                        except Exception:
+                            _dl = []
+                        _sec = hb_deger_sec(deger, _dl, yed) if _dl else deger
+                        if _sec:
+                            oz[a_["id"]] = _sec
+                    
             for v in sema.values():
                 if v["zorunlu"] and v["grup"] != "baseAttributes" and v["id"] not in oz:
                     eksik_say[v["ad"]] += 1
