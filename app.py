@@ -2737,6 +2737,9 @@ def hb_urun_listesi(df, ayar):
             if _rk and str(r.get("renk") or "").strip():
                 oz.setdefault(_rk, str(r["renk"]).strip())
         sema = _sem.get(str(cat))
+        if not sema and _bk and not str(r.get("beden") or "").strip():  # özellik şeması alınamadıysa en azından beden yedeği
+            _m0 = re.search(r"\b(\d{2}\s*[-/]\s*\d{2})\b", ad)
+            oz.setdefault(_bk, _m0.group(1).replace(" ", "") if _m0 else "Standart")
         if sema:  # kategorinin KENDİ özellik adlarıyla renk/beden ve zorunlu eksikleri doldur
             def _bul(*kelimeler):
                 return next((v for k, v in sema.items() if v["grup"] != "baseAttributes" and any(w in k for w in kelimeler)), None)
@@ -6334,6 +6337,20 @@ def kategori_tani(pid, barkod):
                            f"tip kuralı: {tip_kurali_uygun(d, T_, kel_)} | cinsiyet: {_cinsiyet_kumesi(d['tum'])}")
         except Exception as e:
             out.append(f"Ayrıntılı teşhis alınamadı: {e}")
+    if pid == "hb" and son:
+        try:
+            kod_, j_, ham_ = hb_kategori_sema(ayarlar, son)
+            out.append(f"HB kategori özellik şeması (kategori {son}): HTTP {kod_}")
+            veri_ = j_.get("data", j_) if isinstance(j_, dict) else None
+            if isinstance(veri_, dict):
+                for g_ in ("baseAttributes", "attributes", "variantAttributes"):
+                    for it_ in (veri_.get(g_) or []):
+                        if isinstance(it_, dict):
+                            out.append(f"   [{g_}] {it_.get('name')} (id {it_.get('id')}) zorunlu={it_.get('mandatory')} çokDeğerli={it_.get('multiValue')} tip={it_.get('type')}")
+            else:
+                out.append("   Yanıt: " + str(ham_)[:400])
+        except Exception as e:
+            out.append(f"HB şeması alınamadı: {e}")
     if pid == "hb":
         try:
             liste, atl = hb_urun_listesi(pd.DataFrame([r]), ayarlar)
