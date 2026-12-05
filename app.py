@@ -6049,7 +6049,12 @@ def kategori_tek_tus(pid):
     esl = dict(pa.get("kategori_eslesme") or {})
     for ted, cid in list(esl.items()):
         j = idx.get(str(cid))
-        if j is None or ">>>" in ted:
+        if j is None:  # pazarın güncel ağacında (satışa açık uç kategoriler) artık yok → eski/geçersiz ID, sil
+            if len(dug) > 100:
+                esl.pop(ted)
+                ozet["silinen_k"] += 1
+            continue
+        if ">>>" in ted:
             continue
         if not (ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(ted))):
             esl.pop(ted)
@@ -6061,7 +6066,12 @@ def kategori_tek_tus(pid):
         bil = bil.set_index("barkod")
         for b_, cid in list(ukh.items()):
             j = idx.get(str(cid))
-            if j is None or b_ not in bil.index:
+            if j is None:
+                if len(dug) > 100:  # güncel ağaçta olmayan ID: geçersiz
+                    ukh.pop(b_)
+                    ozet["silinen_u"] += 1
+                continue
+            if b_ not in bil.index:
                 continue
             T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).replace(">>>", " "))
             if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
@@ -6161,7 +6171,10 @@ def kategori_tani(pid, barkod):
     for etiket, cid in (("Ürün-bazlı (başlıktan)", u), ("Tedarikçi-kategori", v_)):
         if cid:
             d_k = kat_dogru(pid, cid, ad_t, kat)
-            out.append(f"Canlı doğrulama — {etiket} ID {cid}: " + ("UYUYOR" if d_k else ("DOĞRULANAMADI (ağaç alınamadı)" if d_k is None else "UYMUYOR (kullanılmaz)")))
+            _ag = pazar_agac(pid)
+            _yok = bool(_ag) and str(cid) not in _ag[2]
+            out.append(f"Canlı doğrulama — {etiket} ID {cid}: " + ("UYUYOR" if d_k else ("DOĞRULANAMADI (ağaç alınamadı)" if d_k is None else
+                       ("UYMUYOR: bu ID pazarın güncel ağacında YOK (eski/geçersiz kayıt; 🪄 TEK TUŞ siler ve yenisini bulur)" if _yok else "UYMUYOR (kullanılmaz)"))))
     son = kat_sec(pa, ayarlar, kat, pid, b_)
     ad = ""
     if son:
@@ -6273,18 +6286,15 @@ def kategori_esleme_editoru(pid):
     m1.metric("Eşleşmiş kategori", f"{len(esl_k):,}", f"{int(sum(adet[k] for k in esl_k)):,} ürün")
     m2.metric("Eşleşmemiş kategori", f"{len(bos_k):,}", f"{int(sum(adet[k] for k in bos_k)):,} ürün", delta_color="off")
     m3.metric("Toplam kategori", f"{len(adet):,}")
-    st.info("**Kolay yol:** 1) aşağıdaki ⚡ **Tek tuş** düğmesine basın (güvenle eşleşenleri kaydeder) → "
-            "2) altta çıkan **en kalabalık eşleşmemiş kategorilere** bakın → 3) '🔎 Şüpheli eşleşmeler' bölümünü kontrol edin. "
-            "Diğer araçlar için 'Gelişmiş araçlar'ı açın.")
-    if pid in ("trendruum", "hb", "idefix", "n11", "ptt", "pazarama"):
-        oto_esleme(pid, pa, adet, mevcut)
-        esleme_denetimi(pid, pa)
+    st.info("**Tek yol:** 🪄 TEK TUŞ'a basın. Sonra 🔬 Tanı ile bir ürünü kontrol edin. Eski araçlar 'Gelişmiş araçlar'ın içinde.")
     if bos_k:
         st.markdown("**En çok ürünü olan eşleşmemiş kategoriler** (önce bunları halledin)")
         st.dataframe(pd.DataFrame({"Tedarikçi kategorisi": bos_k[:15], "Ürün": [int(adet[k]) for k in bos_k[:15]]}), hide_index=True, use_container_width=True)
     if not st.toggle("🧰 Gelişmiş araçlar (başlıkla eşleme, kelimeyle toplu atama, elle tablo)", key=f"kat_gelismis_{pid}"):
         return
     if pid in ("trendruum", "hb", "idefix", "n11", "ptt", "pazarama"):
+        oto_esleme(pid, pa, adet, mevcut)
+        esleme_denetimi(pid, pa)
         urun_baslik_esleme(pid, pa)
     st.markdown("**Kelimeyle toplu atama** (çok sayıda kategoriyi tek seferde aynı pazar kategorisine bağlar)")
     st.caption("Örnek: kutuya 'çorap' yazın, PTT'deki çorap kategorisinin ID'sini girin; adında çorap geçen tüm kategoriler o ID'ye gider. "
