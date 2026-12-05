@@ -5627,8 +5627,9 @@ def _tam_kelime_var(yol, kelimeler):
 
 def urun_kat_uygun_mu(d, on_j, T, baslik):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
+    _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
     if not d["son"] <= T:
-        return False
+        return ust_tip_uygun(d, T, _kel)  # 'Bijuteri Küpe' gibi genel alt kategori: adı başlıkta geçmez ama üst düğüm ('Küpe') geçer
     if baglam_uygun(on_j, T):
         return True
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik)))
