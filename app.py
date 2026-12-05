@@ -5808,11 +5808,18 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
         T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
         _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad))) | set(re.findall(r"[a-z0-9]+", _kat_ad_norm(kat.split(">>>")[-1])))
         _pc = _cinsiyet_kumesi(T)
+        _bw = re.findall(r"[a-z0-9]+", _kat_ad_norm(ad.split("|")[0]))
+        def _pos(d, _bw=_bw):  # kategori adının başlıktaki (son) konumu: Türkçe'de ürün tipi ismin SONUNDADIR ('Babet Çorap' = çorap)
+            p_ = -1
+            for ix, w in enumerate(_bw):
+                if any(w == t or w[:5] == t for t in d["son"]):
+                    p_ = ix
+            return p_
         sayac = {}
         for t in T:
             for i in indeks.get(t, ()):
                 sayac[i] = sayac.get(i, 0) + 1
-        en, en_puan, en_tip, aday0 = None, -1e9, False, []
+        en, en_puan, en_tip, aday0, _aday_tum = None, -1e9, False, [], []
         for i, c in sayac.items():
             d = dugumler[i]
             if c != len(d["son"]):
@@ -5831,8 +5838,12 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
             puan = puan0 - len(d["yol"]) / 1000.0
             if tip:
                 aday0.append((puan0, d["yol"]))
-            if puan > en_puan:
-                en, en_puan, en_tip = d, puan, tip
+            _aday_tum.append((puan, d, tip, _pos(d)))
+        if _aday_tum:  # ürün tipi (baş isim) başlıkta en SONDAKİ kategori adıdır; daha öndeki ('Babet', 'Sneaker') sıfat sayılır
+            _mp = max(x[3] for x in _aday_tum)
+            for puan, d, tip, _ps in _aday_tum:
+                if _ps == _mp and puan > en_puan:
+                    en, en_puan, en_tip = d, puan, tip
         if en is None:  # ara-düğüm kuralı: 'Küpe' başlıkta var, malzeme yok → 'Bijuteri Küpe' gibi genel alt kategori
             _ad, _a0 = [], -1
             for i in _gen_idx:
@@ -6218,11 +6229,18 @@ def kategori_tek_tus(pid):
     s_ = d_[d_["stok"] > 0].drop_duplicates("barkod")
     bos = s_[[not kat_sec(pa, ayarlar, k_, pid, b_) for k_, b_ in zip(s_["kategori"], s_["barkod"])]]
     ozet["toplam_kategorisiz"] = len(bos)
+    _kayitli = s_[s_["barkod"].astype(str).isin(set(str(x) for x in ukh))]  # kayıtlı ürün-bazlı eşleşmeler de yeni kurallarla yeniden hesaplanır
+    bos = pd.concat([bos, _kayitli]).drop_duplicates("barkod")
     if len(bos):
         sonuc = urun_basligi_kategori_bul(bos, dug)
+        _bulundu = set(sonuc["barkod"].astype(str))
+        for _b in _kayitli["barkod"].astype(str):  # yeni kurallarla artık bulunamayan eski kayıt (ör. 'Babet Çorap' → Babet ayakkabı) silinir
+            if _b not in _bulundu and _b in ukh:
+                ukh.pop(_b)
+                ozet["silinen_u"] += 1
         if len(sonuc):
             ukh.update(dict(zip(sonuc["barkod"], sonuc["id"])))
-            urun_kat_yaz(pid, ukh)
+        urun_kat_yaz(pid, ukh)
         ozet["yeni_u"] = len(sonuc)
         ozet["bulunamayan"] = len(bos) - len(sonuc)
     # 4) sonuç: stoklu ürünlerden kategorisi doğrulanamayanlar (gönderilmez) ve örnekleri
