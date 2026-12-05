@@ -5634,7 +5634,29 @@ def urun_kat_uygun_mu(d, on_j, T, baslik):
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik)))
     if on_j[3] and _tam_kelime_var(d["yol"], _kel):
         return True
-    return tip_kurali_uygun(d, T, _kel)
+    return tip_kurali_uygun(d, T, _kel) or ust_tip_uygun(d, T, _kel)
+
+
+GENEL_ALT_KELIME = {"bijuteri", "diger", "digerleri", "genel", "karisik", "cesitli"}
+
+
+def ust_tip_uygun(d, T, kel):
+    """Ürün tipi 'ara düğüm' ise (HB: Kadın > Küpe > {İnci Küpe, Altın Küpe, Bijuteri Küpe…}) ve başlıkta malzeme belirtilmemişse,
+    o düğümün GENEL alt kategorisi ('Bijuteri Küpe', 'Diğer …') kabul edilir. Üst düğüm adı başlıkta tam kelime geçmeli, cinsiyet çelişmemeli."""
+    p = [x.strip() for x in str(d["yol"]).split(">")]
+    if len(p) < 3:
+        return False
+    leaf_w = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(p[-1])))
+    if not (leaf_w & GENEL_ALT_KELIME):
+        return False
+    ust = p[-2]
+    ust_t = _kat_kelimeler(ust)
+    if not ust_t or sum(len(t) for t in ust_t) < 4 or len(ust_t) > 2 or not ust_t <= T:
+        return False
+    if not _tam_kelime_var(">".join(p[:-1]), kel):
+        return False
+    pc, kc = _cinsiyet_kumesi(T), _cinsiyet_kumesi(d.get("tum") or set())
+    return not (pc and kc and not (pc & kc))
 
 
 def _cinsiyet_kumesi(T):
@@ -5667,6 +5689,8 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 indeks.setdefault(t, []).append(i)
     satirlar = []
     _on = baglam_onhazirla(dugumler)
+    _gen_idx = [i for i, d in enumerate(dugumler)
+                if set(re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]).split(">")[-1]))) & GENEL_ALT_KELIME]
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
         T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
         _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad))) | set(re.findall(r"[a-z0-9]+", _kat_ad_norm(kat.split(">>>")[-1])))
@@ -5695,6 +5719,19 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 aday0.append((puan0, d["yol"]))
             if puan > en_puan:
                 en, en_puan, en_tip = d, puan, tip
+        if en is None:  # ara-düğüm kuralı: 'Küpe' başlıkta var, malzeme yok → 'Bijuteri Küpe' gibi genel alt kategori
+            _ad, _a0 = [], -1
+            for i in _gen_idx:
+                d = dugumler[i]
+                if ust_tip_uygun(d, T, _kel):
+                    _kc = _cinsiyet_kumesi(d["tum"])
+                    pz = len(d["tum"] & T) * 2 + (4 if (_pc and _kc and _pc & _kc) else 0) - (3 if (_kc and not _pc) else 0)
+                    _ad.append((pz, d))
+            if _ad:
+                _mx = max(x for x, _ in _ad)
+                _top = [d for x, d in _ad if x == _mx]
+                if len({str(d["yol"]).rsplit(">", 1)[0] for d in _top}) == 1:
+                    en = sorted(_top, key=lambda d: ("bijuteri" not in _kat_ad_norm(d["yol"]), len(d["yol"])))[0]
         if en is not None and en_tip:  # birden çok eşit güçte farklı 'tip' adayı varsa tahmin yürütme, gönderme
             _p0 = [p for p, _ in aday0 if p == max(x for x, _ in aday0)]
             _ust = {y.rsplit(">", 1)[0] for p, y in aday0 if p == max(x for x, _ in aday0)}
