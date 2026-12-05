@@ -2613,6 +2613,19 @@ def hb_barkod(kod, pa, merchant, uret=True):
     return sabit_barkod(kod, uret)
 
 
+RENK_SOZLUK = {"siyah": "Siyah", "beyaz": "Beyaz", "kirmizi": "Kırmızı", "mavi": "Mavi", "lacivert": "Lacivert", "yesil": "Yeşil", "sari": "Sarı",
+               "pembe": "Pembe", "mor": "Mor", "gri": "Gri", "kahverengi": "Kahverengi", "bej": "Bej", "turuncu": "Turuncu", "bordo": "Bordo",
+               "krem": "Krem", "gumus": "Gümüş", "altin": "Altın", "ekru": "Ekru", "haki": "Haki", "turkuaz": "Turkuaz"}
+
+
+def renk_basliktan(ad):
+    """Başlıkta geçen ilk renk adı; yoksa ('Renkli', 'Melanj', set vb.) 'Çok Renkli'."""
+    for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(ad)):
+        if w in RENK_SOZLUK:
+            return RENK_SOZLUK[w]
+    return "Çok Renkli"
+
+
 def hb_urun_listesi(df, ayar):
     """Hepsiburada 'Urun Bilgisi Gonderme' (POST /product/api/products/import) bicimi:
     [{categoryId, merchant, attributes:{merchantSku, VaryantGroupID, Barcode, UrunAdi, UrunAciklamasi, Marka,
@@ -2678,7 +2691,15 @@ def hb_urun_listesi(df, ayar):
         if sema:  # kategorinin KENDİ özellik adlarıyla renk/beden ve zorunlu eksikleri doldur
             def _bul(*kelimeler):
                 return next((v for k, v in sema.items() if v["grup"] != "baseAttributes" and any(w in k for w in kelimeler)), None)
-            for deger, anahtarlar in ((str(r.get("renk") or "").strip(), ("renk", "color")), (str(r.get("beden") or "").strip(), ("beden", "numara", "size"))):
+            _rv, _bv = str(r.get("renk") or "").strip(), str(r.get("beden") or "").strip()
+            if not _rv or not _bv:  # tedarikçi XML'inde yoksa başlıktan / makul varsayılanla (yalnızca kategori bu özelliği ZORUNLU istiyorsa)
+                _ra, _ba = _bul("renk", "color"), _bul("beden", "numara", "size")
+                if not _bv and _ba and _ba["zorunlu"]:
+                    _m = re.search(r"\b(\d{2}\s*[-/]\s*\d{2})\b", ad)
+                    _bv = _m.group(1).replace(" ", "") if _m else "Standart"
+                if not _rv and _ra and _ra["zorunlu"]:
+                    _rv = renk_basliktan(ad)
+            for deger, anahtarlar in ((_rv, ("renk", "color")), (_bv, ("beden", "numara", "size"))):
                 a_ = _bul(*anahtarlar) if deger else None
                 if a_:
                     oz[a_["id"]] = deger
@@ -5748,7 +5769,8 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 else:
                     continue
             _kc = _cinsiyet_kumesi(d["tum"])
-            puan0 = len(d["son"]) * 10 + len(d["tum"] & T) * 2 + (4 if (_pc and _kc and _pc & _kc) else 0) - (3 if (_kc and not _pc) else 0)
+            _yabanci = len({t for a in _on[i][1] for t in a} - T - CINSIYET_KELIME) if not _on[i][0] else 0  # üst kategorilerde ürünle ilgisiz kelimeler (spor, outdoor…)
+            puan0 = len(d["son"]) * 10 + len(d["tum"] & T) * 2 + (4 if (_pc and _kc and _pc & _kc) else 0) - (3 if (_kc and not _pc) else 0) - _yabanci
             puan = puan0 - len(d["yol"]) / 1000.0
             if tip:
                 aday0.append((puan0, d["yol"]))
