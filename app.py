@@ -2742,7 +2742,13 @@ def hb_urun_listesi(df, ayar):
             oz.setdefault(_bk, _m0.group(1).replace(" ", "") if _m0 else "Standart")
         if sema:  # kategorinin KENDİ özellik adlarıyla renk/beden ve zorunlu eksikleri doldur
             def _bul(*kelimeler):
-                return next((v for k, v in sema.items() if v["grup"] != "baseAttributes" and any(w in k for w in kelimeler)), None)
+                # önce VARYANT özellikleri (renk/beden listeden seçilen), kelime sırasına göre; 'Numara' gibi ikincil alan 'Beden'i gölgelemesin
+                for _g in ("variantAttributes", "attributes"):
+                    for w in kelimeler:
+                        for k, v in sema.items():
+                            if v["grup"] == _g and (k == w or w in k):
+                                return v
+                return None
             _rv, _bv = str(r.get("renk") or "").strip(), str(r.get("beden") or "").strip()
             if not _rv or not _bv:  # tedarikçi XML'inde yoksa başlıktan / makul varsayılanla (yalnızca kategori bu özelliği ZORUNLU istiyorsa)
                 _ra, _ba = _bul("renk", "color"), _bul("beden", "numara", "size")
