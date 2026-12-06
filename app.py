@@ -4617,7 +4617,7 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
     try:
         try:
             taze = ayar_oku()
-            for _k in ("fiyat_sistemi", "fiyat_sabit", "acil_durdur", "zarar_korumasi", "stok_sifir", "kara_liste", "pazar_ted_sifir"):
+            for _k in ("fiyat_sistemi", "fiyat_sabit", "acil_durdur", "zarar_korumasi", "stok_sifir", "kara_liste", "pazar_ted_sifir", "pazar_ted_haric"):
                 if _k in taze:
                     ayar[_k] = taze[_k]
         except Exception:
@@ -4626,6 +4626,11 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
             raise RuntimeError(f"{ad} için entegrasyon yok.")
         if not pazar_bagli(ayar, pid):
             raise RuntimeError(f"{ad} API bilgileri eksik.")
+        _hrc = [str(x) for x in ((ayar.get("pazar_ted_haric") or {}).get(pid) or [])]
+        if _hrc and not df.empty and "tedarikci" in df.columns:  # başka entegratörün yönettiği tedarikçilere dokunma
+            df = df[~df["tedarikci"].astype(str).isin(_hrc)].reset_index(drop=True)
+            if df.empty:
+                return 0, 0, "Gönderilecek ürün kalmadı (tedarikçiler 'dokunma' listesinde)."
         if not df.empty and "barkod" in df.columns and df["barkod"].duplicated().any():  # aynı barkod iki tedarikçide: stoğu yüksek olan tek kayıt gitsin
             _sk = pd.to_numeric(df.get("stok"), errors="coerce").fillna(0) if "stok" in df.columns else 0
             df = df.assign(_sk=_sk).sort_values("_sk", ascending=False, kind="stable").drop_duplicates("barkod", keep="first").drop(columns="_sk").reset_index(drop=True)
@@ -5586,6 +5591,10 @@ def secili_urunler(df, anahtar):
     if df.empty or "tedarikci" not in df.columns:
         return df
     liste = sorted(df["tedarikci"].dropna().unique().tolist())
+    _hr = [str(x) for x in ((ayarlar.get("pazar_ted_haric") or {}).get(anahtar) or [])]
+    if _hr:
+        st.caption("🚫 Bu pazarda 'dokunma' listesinde olan tedarikçiler gönderim dışı: " + ", ".join(_hr))
+        liste = [x for x in liste if str(x) not in _hr]
     sec = st.multiselect("Gönderilecek Tedarikçileri Seçin", liste, default=liste, key=f"{anahtar}_ted_sec")
     return df[df["tedarikci"].isin(sec)] if sec else df.iloc[0:0]
 
@@ -8020,6 +8029,23 @@ def pazar_tedarikci_sifir_paneli(pid, ted_liste):
             st.rerun()
 
 
+def pazar_tedarikci_haric_paneli(pid, ted_liste):
+    """Bu pazarda seçilen tedarikçilere HİÇ dokunulmaz: ne ürün gönderilir ne stok/fiyat güncellenir (başka entegratör yönetiyorsa)."""
+    ad = PAZAR[pid]["ad"]
+    mevcut = [x for x in ((ayarlar.get("pazar_ted_haric") or {}).get(pid) or [])]
+    with st.expander(f"🚫 {ad}: bu tedarikçilere HİÇ dokunma (başka entegratör yönetiyor)" + (f" — {len(mevcut)} tedarikçi dışarıda" if mevcut else "")):
+        st.caption(f"Seçtiğiniz tedarikçilerin ürünleri {ad}'e gönderilmez, stok ve fiyatları da güncellenmez. Pazardaki mevcut ilanlara dokunulmaz "
+                   "(stok 0 da gönderilmez; bu 'sıfırla'dan farklıdır). Aynı ürünü başka bir entegratör (ör. Metentegre) yönetiyorsa çakışmayı önler.")
+        liste = sorted(set(ted_liste) | set(mevcut))
+        sec = st.multiselect("Dokunulmayacak tedarikçiler", liste, default=mevcut, key=f"pth_sec_{pid}")
+        if gen(st.button, "Kaydet", key=f"pth_kaydet_{pid}"):
+            d_ = dict(ayarlar.get("pazar_ted_haric") or {})
+            d_[pid] = sorted(sec)
+            ayarlar["pazar_ted_haric"] = d_
+            ayar_yaz(ayarlar)
+            st.success("Kaydedildi: " + (", ".join(sec) if sec else "hiçbir tedarikçi dışarıda değil"))
+
+
 def pazar_islemler(pid):
     p = PAZAR[pid]
     ad = p["ad"]
@@ -8036,6 +8062,7 @@ def pazar_islemler(pid):
     if ted_liste:
         secili_ted = st.multiselect("Stok/fiyat gönderilecek tedarikçiler", ted_liste, default=ted_liste, key=f"{pid}_gond_ted")
     if pid in GUNCELLEYICI:
+        pazar_tedarikci_haric_paneli(pid, ted_liste)
         pazar_tedarikci_sifir_paneli(pid, ted_liste)
     c1, c2, c3 = st.columns(3)
     if gen(c1.button, "🔄 Tam Senkronizasyon", key=f"b1_{pid}", type="primary", disabled=not bagli, help="Önce tedarikçi XML'lerini yeniler, sonra stok/fiyatı bu pazara gönderir."):
@@ -9338,7 +9365,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v13")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v14")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
