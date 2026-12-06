@@ -4965,9 +4965,24 @@ def siparis_normalle_n11(p):
         "urunler": [{"ad": l.get("productName", ""), "sku": l.get("stockCode") or l.get("barcode") or "", "adet": l.get("quantity", 1),
                      "fiyat": l.get("price") or l.get("dueAmount")}
                     for l in (p.get("lines") or [])],
-        "tutar": p.get("totalAmount"), "kargo": p.get("cargoProviderName", "") or "",
-        "barkod": str(p.get("cargoTrackingNumber", "") or ""),
+        "tutar": n11_paket_tutari(p), "kargo": p.get("cargoProviderName", "") or "",
+        "barkod": str(p.get("cargoTrackingNumber", "") or ""), "ham": p,
     }
+
+
+def n11_paket_tutari(p):
+    """Paketin tutarı = paketteki satırların (birim fiyat × adet) toplamı. N11'in 'totalAmount' alanı siparişin TÜMÜNÜ (başka paketler dahil) gösterebilir;
+    kartta satır fiyatıyla çelişmesin diye satırlardan hesaplanır. Satır fiyatı yoksa totalAmount kullanılır."""
+    toplam, tam = 0.0, True
+    for l in (p.get("lines") or []):
+        if not isinstance(l, dict):
+            continue
+        fiy = l.get("price") if l.get("price") not in (None, "") else l.get("dueAmount")
+        if fiy in (None, ""):
+            tam = False
+            break
+        toplam += _f(fiy) * max(_f(l.get("quantity")) or 1, 1)
+    return round(toplam, 2) if tam and toplam > 0 else p.get("totalAmount")
 
 
 HB_DURUM = {"open": "yeni", "unpacked": "yeni", "packaged": "hazir", "intransit": "kargoda", "in_transit": "kargoda",
@@ -5161,6 +5176,35 @@ def siparis_durum_genel(d):
     return "yeni"
 
 
+def _sayi_alani_bul(d, ipuclari=("price", "fiyat", "amount", "tutar", "total")):
+    """Alan adı bilinmeyen kayıtlarda fiyat benzeri ilk pozitif sayı."""
+    if not isinstance(d, dict):
+        return None
+    for k, v in d.items():
+        kl = str(k).lower()
+        if any(i in kl for i in ipuclari) and not isinstance(v, (dict, list)):
+            try:
+                if float(str(v).replace(",", ".")) > 0:
+                    return v
+            except (TypeError, ValueError):
+                pass
+    for v in d.values():
+        if isinstance(v, dict):
+            r = _sayi_alani_bul(v, ipuclari)
+            if r is not None:
+                return r
+    return None
+
+
+def _metin_alani_bul(d, ipuclari):
+    if not isinstance(d, dict):
+        return ""
+    for k, v in d.items():
+        if any(i in str(k).lower() for i in ipuclari) and isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+            return str(v)
+    return ""
+
+
 def siparis_normalle_genel(pid, p):
     adr = _ilk(p, "shippingAddress", "shipmentAddress", "deliveryAddress", "address", "customerAddress", varsayilan={})
     musteri = _ilk(p, "customer", "buyer", "customerInfo", varsayilan={})
@@ -5176,17 +5220,20 @@ def siparis_normalle_genel(pid, p):
              or (f"{_ilk(adr, 'firstName')} {_ilk(adr, 'lastName')}".strip()) or "Müşteri")
     adres = ", ".join(str(x) for x in (_ilk(adr, "fullAddress", "address", "addressDetail", "addressLine"), _ilk(adr, "district", "town", "ilce"),
                                        _ilk(adr, "city", "il")) if x) or ", ".join(str(x) for x in (_ilk(p, "siparisAdresi"), _ilk(p, "siparisIlce"), _ilk(p, "siparisIli")) if x)
-    urunler = [{"ad": str(_ilk(k, "productName", "name", "title", "itemName", "urunAdi", "urun_adi")),
-                "sku": str(_ilk(k, "merchantSku", "vendorStockCode", "stockCode", "sku", "barcode", "productCode", "stokKodu", "urunKodu")),
-                "adet": _ilk(k, "quantity", "amount", "qty", "adet", varsayilan=1),
-                "fiyat": _ilk(k, "price", "unitPrice", "salePrice", "totalPrice", "dueAmount", varsayilan=None)} for k in kalemler]
+    urunler = [{"ad": str(_ilk(k, "productName", "name", "title", "itemName", "urunAdi", "urun_adi") or _metin_alani_bul(k, ("name", "title", "adi"))),
+                "sku": str(_ilk(k, "merchantSku", "vendorStockCode", "stockCode", "sku", "barcode", "productCode", "stokKodu", "urunKodu") or _metin_alani_bul(k, ("barcode", "sku", "code", "stok"))),
+                "adet": _ilk(k, "quantity", "qty", "adet", "orderItemQuantity", varsayilan=1),
+                "fiyat": _ilk(k, "salePrice", "price", "unitPrice", "totalPrice", "dueAmount", "listPrice", varsayilan=None) or _sayi_alani_bul(k)} for k in kalemler]
     return {
         "pid": pid, "id": str(_ilk(p, "id", "orderId", "orderID", "shipmentId", "packageId", "orderNumber", "orderNo")),
         "no": str(_ilk(p, "orderNumber", "orderNo", "siparisNo", "orderId", "number", "id")),
         "tarih": tr_tarih(_ilk(p, "orderDate", "createdDate", "createdAt", "created_at", "creationDate", "date", "siparisTarihi", "islemTarihi", varsayilan=None)),
         "durum": siparis_durum_genel(_ilk(p, "status", "orderStatus", "shipmentPackageStatus", "state", "statusName", "durum")),
         "alici": str(alici), "adres": adres, "urunler": urunler,
-        "tutar": _ilk(p, "totalPrice", "totalAmount", "grandTotal", "total", "amount", "orderTotal", "dueAmount", varsayilan=None),
+        "tutar": (_ilk(p, "totalPrice", "totalAmount", "grandTotal", "total", "orderAmount", "orderTotal", "dueAmount", "amount", varsayilan=None)
+                  or _sayi_alani_bul({k: v for k, v in p.items() if not isinstance(v, list)})
+                  or (sum(_f(u["fiyat"]) * max(_f(u["adet"]) or 1, 1) for u in urunler if u.get("fiyat")) or None)),
+        "ham": p,
         "kargo": str(_ilk(p, "cargoProviderName", "cargoCompany", "cargoName", "shippingCompany", "carrier", "cargo", "kargoFirmasi")),
         "barkod": str(_ilk(p, "cargoTrackingNumber", "trackingNumber", "cargoBarcode", "trackingNo", "cargoTrackingNo")),
     }
@@ -5270,7 +5317,7 @@ def siparis_normalle_ptt(p, aktif=False):
         "tarih": tr_tarih(p.get("islemTarihi")), "durum": durum,
         "alici": f"{p.get('musteriAdi') or ''} {p.get('musteriSoyadi') or p.get('musteriSovadi') or ''}".strip() or "PTT AVM Müşterisi",
         "adres": adr, "urunler": urunler, "tutar": toplam or None,
-        "kargo": "PTT Kargo", "barkod": str(p.get("kargoBarkod") or ""),
+        "kargo": "PTT Kargo", "barkod": str(p.get("kargoBarkod") or ""), "ham": p,
     }
 
 
@@ -9130,7 +9177,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v6")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v7")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
