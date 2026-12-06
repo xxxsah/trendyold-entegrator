@@ -6572,13 +6572,17 @@ def kategori_tek_tus(pid):
         if kat_sec(pa, ayarlar, k_, pid, b_):
             continue
         _kk = str(k_).split(">>>")[0].strip() or "(kategorisiz)"
-        _g = _gk.setdefault(_kk, [0, 0, []])
+        _g = _gk.setdefault(_kk, [0, 0, [], ""])
         _g[0] += 1
         if len(_g[2]) < 3:
             _g[2].append(str(a_)[:60])
-        if kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_)):
+        _cid0 = kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_))
+        if _cid0:
             _g[1] += 1
             elenen += 1
+            if not _g[3]:
+                _j0 = idx.get(str(_cid0))
+                _g[3] = (str(dug[_j0]["yol"])[-70:] if _j0 is not None else str(_cid0)) + " ← " + str(a_)[:40]
             if len(ornek) < 60:
                 cid = kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_))
                 j = idx.get(str(cid))
@@ -6586,7 +6590,7 @@ def kategori_tek_tus(pid):
     ozet["elenen"] = elenen
     ozet["stoklu"] = _toplam_stoklu
     st.session_state[f"gonderilemeyen_{pid}"] = [
-        {"Tedarikçi kategorisi": k, "Gönderilemeyen ürün": v[0], "Güvenlik kapısı eledi": v[1], "Bulunamayan": v[0] - v[1], "Örnek ürünler": " | ".join(v[2])}
+        {"Tedarikçi kategorisi": k, "Gönderilemeyen ürün": v[0], "Güvenlik kapısı eledi": v[1], "Bulunamayan": v[0] - v[1], "Elenenin atandığı kategori ← ürün": v[3], "Örnek ürünler": " | ".join(v[2])}
         for k, v in sorted(_gk.items(), key=lambda kv: -kv[1][0])[:40]]
     st.session_state[f"dogrula_ornek_{pid}"] = ornek
     return ozet
@@ -9230,7 +9234,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v9")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v10")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
