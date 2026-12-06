@@ -5168,25 +5168,26 @@ def siparis_normalle_genel(pid, p):
         adr = {"address": adr}
     if not isinstance(musteri, dict):
         musteri = {"fullName": musteri}
-    kalemler = _ilk(p, "items", "lines", "orderItems", "orderLines", "products", "orderItemList", "details", varsayilan=[])
+    kalemler = _ilk(p, "items", "lines", "orderItems", "orderLines", "products", "orderItemList", "details", "siparisUrunler", varsayilan=[])
     kalemler = [k for k in kalemler if isinstance(k, dict)] if isinstance(kalemler, list) else []
     alici = (_ilk(adr, "fullName", "name", "receiverName", "recipientName") or _ilk(musteri, "fullName", "name")
              or _ilk(p, "customerName", "buyerName", "receiverName", "customerFullName", "fullName")
+             or (f"{_ilk(p, 'musteriAdi')} {_ilk(p, 'musteriSoyadi', 'musteriSovadi')}".strip())
              or (f"{_ilk(adr, 'firstName')} {_ilk(adr, 'lastName')}".strip()) or "Müşteri")
     adres = ", ".join(str(x) for x in (_ilk(adr, "fullAddress", "address", "addressDetail", "addressLine"), _ilk(adr, "district", "town", "ilce"),
-                                       _ilk(adr, "city", "il")) if x)
-    urunler = [{"ad": str(_ilk(k, "productName", "name", "title", "itemName", "urunAdi")),
-                "sku": str(_ilk(k, "merchantSku", "vendorStockCode", "stockCode", "sku", "barcode", "productCode", "stokKodu")),
+                                       _ilk(adr, "city", "il")) if x) or ", ".join(str(x) for x in (_ilk(p, "siparisAdresi"), _ilk(p, "siparisIlce"), _ilk(p, "siparisIli")) if x)
+    urunler = [{"ad": str(_ilk(k, "productName", "name", "title", "itemName", "urunAdi", "urun_adi")),
+                "sku": str(_ilk(k, "merchantSku", "vendorStockCode", "stockCode", "sku", "barcode", "productCode", "stokKodu", "urunKodu")),
                 "adet": _ilk(k, "quantity", "amount", "qty", "adet", varsayilan=1),
                 "fiyat": _ilk(k, "price", "unitPrice", "salePrice", "totalPrice", "dueAmount", varsayilan=None)} for k in kalemler]
     return {
         "pid": pid, "id": str(_ilk(p, "id", "orderId", "orderID", "shipmentId", "packageId", "orderNumber", "orderNo")),
-        "no": str(_ilk(p, "orderNumber", "orderNo", "orderId", "number", "id")),
-        "tarih": tr_tarih(_ilk(p, "orderDate", "createdDate", "createdAt", "created_at", "creationDate", "date", "siparisTarihi", varsayilan=None)),
+        "no": str(_ilk(p, "orderNumber", "orderNo", "siparisNo", "orderId", "number", "id")),
+        "tarih": tr_tarih(_ilk(p, "orderDate", "createdDate", "createdAt", "created_at", "creationDate", "date", "siparisTarihi", "islemTarihi", varsayilan=None)),
         "durum": siparis_durum_genel(_ilk(p, "status", "orderStatus", "shipmentPackageStatus", "state", "statusName", "durum")),
         "alici": str(alici), "adres": adres, "urunler": urunler,
         "tutar": _ilk(p, "totalPrice", "totalAmount", "grandTotal", "total", "amount", "orderTotal", "dueAmount", varsayilan=None),
-        "kargo": str(_ilk(p, "cargoProviderName", "cargoCompany", "cargoName", "shippingCompany", "carrier", "cargo")),
+        "kargo": str(_ilk(p, "cargoProviderName", "cargoCompany", "cargoName", "shippingCompany", "carrier", "cargo", "kargoFirmasi")),
         "barkod": str(_ilk(p, "cargoTrackingNumber", "trackingNumber", "cargoBarcode", "trackingNo", "cargoTrackingNo")),
     }
 
@@ -5248,17 +5249,55 @@ def idefix_siparisler(ayar, saat=96):
     raise RuntimeError("İdefix siparişleri alınamadı (ayrıntı için İdefix > Siparişler sayfasındaki 'Çekme ayrıntısı'na bakın).")
 
 
+def siparis_normalle_ptt(p, aktif=False):
+    """PTT 'Sipariş Kontrol V2' kaydı: sipariş bilgileri üstte, ürün satırları siparisUrunler içinde."""
+    kal = [k for k in (p.get("siparisUrunler") or []) if isinstance(k, dict)]
+    adr = ", ".join(str(x) for x in (p.get("siparisAdresi"), p.get("siparisIlce"), p.get("siparisIli")) if x)
+    durumlar = [str(k.get("siparisDurumu") or "") for k in kal if k.get("siparisDurumu")]
+    durum = "yeni" if aktif else siparis_durum_genel(" ".join(durumlar))
+    urunler = []
+    for k in kal:
+        u = k.get("urun") if isinstance(k.get("urun"), dict) else {}
+        urunler.append({"ad": str(u.get("urunAdi") or u.get("adi") or p.get("urunAdi") or ""),
+                        "sku": str(k.get("variantBarkod") or k.get("urunBarkod") or u.get("barkod") or p.get("urunKodu") or ""),
+                        "adet": k.get("toplamIslemAdedi") or 1, "fiyat": k.get("kdvDahilToplamTutar")})
+    if not urunler:
+        urunler = [{"ad": str(p.get("urunAdi") or ""), "sku": str(p.get("urunKodu") or ""), "adet": 1, "fiyat": None}]
+    toplam = sum(_f(k.get("kdvDahilToplamTutar")) for k in kal) + _f(p.get("kargoTutari"))
+    no = str(p.get("siparisNo") or "")
+    return {
+        "pid": "ptt", "id": no or str(p.get("musteriId") or ""), "no": no,
+        "tarih": tr_tarih(p.get("islemTarihi")), "durum": durum,
+        "alici": f"{p.get('musteriAdi') or ''} {p.get('musteriSoyadi') or p.get('musteriSovadi') or ''}".strip() or "PTT AVM Müşterisi",
+        "adres": adr, "urunler": urunler, "tutar": toplam or None,
+        "kargo": "PTT Kargo", "barkod": str(p.get("kargoBarkod") or ""),
+    }
+
+
 def ptt_siparisler(ayar, saat=96):
-    """PTT AVM: sipariş adresini dokümana erişemediğim için olası adresler denenir; hangisi 200 verirse o kullanılır, tümü ham yanıtla kaydedilir."""
+    """PTT AVM 'Sipariş Kontrol V2': GET /orders/search?startDate=&endDate=&isActiveOrders= (en fazla 40 gün).
+    isActiveOrders=true: ödemesi yapılmış, kargo bekleyen siparişler; false: tüm siparişler (gönderilmiş, teslim, iptal, iade dahil)."""
     SIPARIS_TANI.pop("ptt", None)
-    bas = _tr_zaman(sn_once=int(saat) * 3600)
+    gun = min(40, max(1, int(saat) // 24 + 1))
+    bas = _tr_zaman(gun=gun)
     bit = _tr_zaman()
-    prm = {"page": 0, "size": 100, "startDate": bas.strftime("%Y-%m-%d"), "endDate": bit.strftime("%Y-%m-%d")}
-    for yol in ("orders", "orders/list", "order/list", "orders/all", "shipments"):
-        liste, kod = _sip_istek("ptt", "GET", f"{PTT_BASE}/{yol}", headers=ptt_header(ayar), params=prm)
-        if liste is not None:
-            return [siparis_normalle_genel("ptt", x) for x in liste]
-    raise RuntimeError("PTT AVM sipariş adresi bulunamadı (ayrıntı için PTT AVM > Siparişler sayfasındaki 'Çekme ayrıntısı'na bakın).")
+    f = "%Y-%m-%dT%H:%M:%S"
+    sonuc, gorulen, hata = [], set(), []
+    for aktif in (True, False):
+        liste, kod = _sip_istek("ptt", "GET", f"{PTT_BASE}/orders/search", headers=ptt_header(ayar),
+                                params={"startDate": bas.strftime(f), "endDate": bit.strftime(f), "isActiveOrders": str(aktif).lower()})
+        if liste is None:
+            hata.append(f"{'aktif' if aktif else 'tümü'}: HTTP {kod}")
+            continue
+        for x in liste:
+            o = siparis_normalle_ptt(x, aktif)
+            if o["id"] in gorulen:
+                continue
+            gorulen.add(o["id"])
+            sonuc.append(o)
+    if hata and not sonuc and len(hata) == 2:
+        raise RuntimeError("PTT AVM siparişleri alınamadı: " + "; ".join(hata) + " (ayrıntı: PTT AVM > Siparişler > 'Çekme ayrıntısı')")
+    return sonuc
 
 
 def siparis_cek(ayar, pid, saat=None):
@@ -9091,7 +9130,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v4")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v6")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
