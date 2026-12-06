@@ -210,8 +210,9 @@ def yedek_sifrele(veri, parola):
     """Ayarları (API anahtarları dahil) parolayla şifreler. Dönüş: JSON baytları."""
     from cryptography.fernet import Fernet
     tuz = os.urandom(16)
-    jeton = Fernet(_yedek_anahtar(parola, tuz)).encrypt(json.dumps(veri, ensure_ascii=False).encode("utf-8"))
-    zarf = {"sahentegre_yedek": 1, "tuz": base64.b64encode(tuz).decode(), "veri": jeton.decode()}
+    import zlib
+    jeton = Fernet(_yedek_anahtar(parola, tuz)).encrypt(zlib.compress(json.dumps(veri, ensure_ascii=False).encode("utf-8"), 9))
+    zarf = {"sahentegre_yedek": 1, "tuz": base64.b64encode(tuz).decode(), "veri": jeton.decode(), "z": 1}  # z=1: sıkıştırılmış (60 bin ürünlük eşleşmeler büyük)
     return json.dumps(zarf).encode("utf-8")
 
 
@@ -220,13 +221,18 @@ def yedek_coz(ham, parola):
     zarf = json.loads(ham.decode("utf-8"))
     try:
         tuz = base64.b64decode(zarf["tuz"])
-        return json.loads(Fernet(_yedek_anahtar(parola, tuz)).decrypt(zarf["veri"].encode()).decode("utf-8"))
+        ham_ = Fernet(_yedek_anahtar(parola, tuz)).decrypt(zarf["veri"].encode())
+        if zarf.get("z"):
+            import zlib
+            ham_ = zlib.decompress(ham_)
+        return json.loads(ham_.decode("utf-8"))
     except InvalidToken:
         raise ValueError("Yedek parolası hatalı ya da dosya bozulmuş.")
 
 
 _BULUT_KILIT = _P("_BULUT_KILIT", threading.Lock)
 _BULUT_SON = [0.0]
+_BULUT_DURUM = _P("_BULUT_DURUM", lambda: {"zaman": "", "ok": None, "kod": None, "kb": 0, "hata": "", "kv": 0})
 _BULUT_DOSYA = "sahentegre_otomatik_yedek.json"
 
 
@@ -273,11 +279,15 @@ def bulut_yedek_gonder(zorla=False):
             with closing(baglan()) as c:
                 kv = c.execute("SELECT anahtar, deger FROM durum_kv").fetchall()
             veri = {"ayarlar": ayar_ham, "kv": [[a, d] for a, d in kv], "zaman": simdi_tr().strftime("%Y-%m-%d %H:%M")}
+            icerik = yedek_sifrele(veri, parola).decode("utf-8")
             r = requests.patch(f"https://api.github.com/gists/{gist}",
                                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-                               json={"files": {_BULUT_DOSYA: {"content": yedek_sifrele(veri, parola).decode("utf-8")}}}, timeout=30)
+                               json={"files": {_BULUT_DOSYA: {"content": icerik}}}, timeout=60)
+            _BULUT_DURUM.update({"zaman": simdi_tr().strftime("%Y-%m-%d %H:%M"), "ok": r.status_code == 200, "kod": r.status_code,
+                                 "kb": len(icerik) // 1024, "kv": len(kv), "hata": "" if r.status_code == 200 else (r.text or "")[:200]})
             return r.status_code == 200
-        except Exception:
+        except Exception as e:
+            _BULUT_DURUM.update({"zaman": simdi_tr().strftime("%Y-%m-%d %H:%M"), "ok": False, "kod": None, "hata": str(e)[:200]})
             return False
 
 
@@ -7253,9 +7263,16 @@ def genel_ayarlar(sifre):
     else:
         st.warning("Henüz yedek almadınız. Sunucu yeniden başlarsa ayarlarınız/anahtarlarınız silinebilir; yedek indirip güvenli bir yerde saklayın.")
     if bulut_yedek_ayari():
-        st.success("☁️ Otomatik bulut yedeği AÇIK: ayarlar her kayıtta ve her senkronda şifreli olarak özel gist'e yedeklenir; sunucu sıfırlanırsa kendiliğinden geri yüklenir.")
+        st.success("☁️ Otomatik bulut yedeği AÇIK: ayarlar ve kategori eşleştirmeleri her kayıtta ve her senkronda şifreli olarak özel gist'e yedeklenir; sunucu sıfırlanırsa kendiliğinden geri yüklenir.")
         if gen(st.button, "☁️ Şimdi bulut yedeği al", key="bulut_yedek_simdi"):
-            st.success("Yedeklendi.") if bulut_yedek_gonder(zorla=True) else st.error("Yedeklenemedi (ayarlar boş ya da gist/token hatalı).")
+            st.success("Yedeklendi.") if bulut_yedek_gonder(zorla=True) else st.error("Yedeklenemedi (ayrıntı aşağıda).")
+        _bd = _BULUT_DURUM
+        if _bd.get("ok") is True:
+            st.caption(f"Son başarılı yedek: {_bd['zaman']} · {_bd['kb']:,} KB · {_bd['kv']:,} kayıt (kategori/eşleşme/durum)")
+        elif _bd.get("ok") is False:
+            st.error(f"Son yedek BAŞARISIZ ({_bd['zaman']}): HTTP {_bd.get('kod')} {_bd.get('hata')}")
+        else:
+            st.caption("Bu oturumdan beri henüz yedek denenmedi; 'Şimdi bulut yedeği al'a basarak sınayın.")
     else:
         st.warning("☁️ Otomatik bulut yedeği KAPALI: Streamlit Cloud'da Reboot/yeni yüklemede ayarlar silinir. "
                    "Streamlit Secrets'a YEDEK_GITHUB_TOKEN, YEDEK_GIST_ID, YEDEK_PAROLA ekleyerek açın (adımlar sohbette).")
