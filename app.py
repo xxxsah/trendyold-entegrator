@@ -38,6 +38,21 @@ import pandas as pd
 import requests
 import streamlit as st
 
+
+@st.cache_resource
+def _kalici_depo():
+    """Streamlit her etkileşimde bu dosyayı BAŞTAN çalıştırır; modül düzeyindeki sözlük/kilitler her seferinde sıfırlanır.
+    Önbellekler, kilitler ve arka plan sonuçları burada tutulur: tüm oturumlar ve arka plan iş parçacıkları aynı nesneleri görür."""
+    return {}
+
+
+def _P(ad, uret):
+    d = _kalici_depo()
+    if ad not in d:
+        d[ad] = uret()
+    return d[ad]
+
+
 st.set_page_config(
     page_title="ŞahEntegre - E-Ticaret Yönetim Paneli", page_icon="👑", layout="wide"
 )
@@ -46,8 +61,8 @@ BASE = Path(__file__).parent
 VERI_KLASORU = Path(os.environ.get("SAHENTEGRE_VERI", BASE))
 DB_DOSYA = VERI_KLASORU / "metentegre.db"
 AYAR_DOSYA = VERI_KLASORU / "ayarlar.json"
-KILIT = threading.Lock()
-SENKRON_KILIDI = threading.Lock()
+KILIT = _P("KILIT", threading.Lock)
+SENKRON_KILIDI = _P("SENKRON_KILIDI", threading.Lock)
 MAKS_XML_BOYUT = 300 * 1024 * 1024
 OTURUM_SURESI = 12 * 3600
 
@@ -210,7 +225,7 @@ def yedek_coz(ham, parola):
         raise ValueError("Yedek parolası hatalı ya da dosya bozulmuş.")
 
 
-_BULUT_KILIT = threading.Lock()
+_BULUT_KILIT = _P("_BULUT_KILIT", threading.Lock)
 _BULUT_SON = [0.0]
 _BULUT_DOSYA = "sahentegre_otomatik_yedek.json"
 
@@ -408,7 +423,7 @@ def baglan():
     return conn
 
 
-_DB_HAZIR = {"ok": False}
+_DB_HAZIR = _P("_DB_HAZIR", lambda: {"ok": False})
 
 
 def db_olustur():
@@ -522,8 +537,8 @@ def pazar_isaretle(pazar, ok_list, hata_list):
         c.commit()
 
 
-_URUN_ONB = {"imza": None, "df": None}
-_URUN_KILIT = threading.Lock()
+_URUN_ONB = _P("_URUN_ONB", lambda: {"imza": None, "df": None})
+_URUN_KILIT = _P("_URUN_KILIT", threading.Lock)
 
 
 def _urun_imzasi():
@@ -885,7 +900,7 @@ def ad_temizle(x):
 
 DOVIZ_TL = {"TL", "TRY", "TRL", "₺"}
 DOVIZ_USD = {"USD", "$"}
-DOVIZ_SON = {}  # tedarikci adi -> son senkronizasyondaki para birimi dagilimi
+DOVIZ_SON = _P("DOVIZ_SON", lambda: {})  # tedarikci adi -> son senkronizasyondaki para birimi dagilimi
 
 
 def kesin_sayi(x):
@@ -1133,7 +1148,7 @@ def normalle(tedarikci, df, harita, marj, sabit_ek, kritik_esik=0, stok_ust=0, b
     return out
 
 
-BEKLEYEN_SIFIR = {}  # tedarikci -> (barkod kümesi, ilk görülme zamanı): ani toplu sıfırlama teyidi bekliyor
+BEKLEYEN_SIFIR = _P("BEKLEYEN_SIFIR", lambda: {})  # tedarikci -> (barkod kümesi, ilk görülme zamanı): ani toplu sıfırlama teyidi bekliyor
 
 
 def kv_oku(anahtar, varsayilan=None):
@@ -1284,7 +1299,7 @@ def stok_yedegi_al(ad, df):
     return True
 
 
-_SAGLIK_ONB = {"imza": None, "v": None}
+_SAGLIK_ONB = _P("_SAGLIK_ONB", lambda: {"imza": None, "v": None})
 
 
 def stok_saglik():
@@ -1664,7 +1679,7 @@ def gecerli_barkod(kod):
     return k if k.isdigit() and 8 <= len(k) <= 14 else None
 
 
-_CAKISMA_ONBELLEK = {"zaman": 0.0, "kume": set()}
+_CAKISMA_ONBELLEK = _P("_CAKISMA_ONBELLEK", lambda: {"zaman": 0.0, "kume": set()})
 
 
 def _barkod_cakisanlar():
@@ -1891,7 +1906,7 @@ def n11_guncelle(ayar, df, ilerleme=None):
     return _sonuc("n11", ok_k, hata_k, loglar, atlanan, tukenen_atlanan)
 
 
-_N11_SEMA = {}  # categoryId -> (zaman, zorunlu özellik listesi)
+_N11_SEMA = _P("_N11_SEMA", lambda: {})  # categoryId -> (zaman, zorunlu özellik listesi)
 N11_NOTR = {"diger", "belirtilmemis", "standart", "tek ebat", "tek beden", "cok renkli", "karisik", "std", "ayarlanabilir", "universal", "genel"}
 
 
@@ -2620,7 +2635,7 @@ def hb_baslik_temizle(ad, ayar):
     return " ".join(parca) or str(ad)
 
 
-_HB_OZ = {}
+_HB_OZ = _P("_HB_OZ", lambda: {})
 
 
 def hb_ozellik_semasi(ayar, cid):
@@ -2657,7 +2672,7 @@ def hb_barkod(kod, pa, merchant, uret=True):
     return sabit_barkod(kod, uret)
 
 
-_HB_DEG = {}
+_HB_DEG = _P("_HB_DEG", lambda: {})
 
 
 def hb_ozellik_degerleri(ayar, cid, aid):
@@ -2935,7 +2950,7 @@ def hb_sonuc_goster(ayar, tid):
 
 
 HB_OMS = "https://oms-external.hepsiburada.com"
-SIPARIS_TANI = {}  # son siparis cekme ayrintilari (sorun giderme icin)
+SIPARIS_TANI = _P("SIPARIS_TANI", lambda: {})  # son siparis cekme ayrintilari (sorun giderme icin)
 
 
 def _hb_liste_cek(ayar, yol, params_ek, etiket, sayfa_boyu=50, en_fazla_sayfa=40):
@@ -3806,7 +3821,7 @@ def trendruum_gonder(ayar, liste, ilerleme=None):
     return len(ok_k), len(hata_k), loglar
 
 
-SON_YANIT = {}  # pazar -> son güncelleme isteğinin ham yanıtı (teşhis için)
+SON_YANIT = _P("SON_YANIT", lambda: {})  # pazar -> son güncelleme isteğinin ham yanıtı (teşhis için)
 
 
 def trendruum_guncelle(ayar, df, ilerleme=None):
@@ -3852,7 +3867,7 @@ def trendruum_guncelle(ayar, df, ilerleme=None):
     return _sonuc("trendruum", ok_k, hata_k, loglar, atlanan)
 
 
-_UK_ONBELLEK = {}  # pid -> (zaman, {barkod: kategori_id})
+_UK_ONBELLEK = _P("_UK_ONBELLEK", lambda: {})  # pid -> (zaman, {barkod: kategori_id})
 
 
 def urun_kat_haritasi(pid):
@@ -3869,7 +3884,7 @@ def urun_kat_yaz(pid, harita):
     _UK_ONBELLEK[pid] = (time.time(), harita)
 
 
-_KR_ONBELLEK = {}
+_KR_ONBELLEK = _P("_KR_ONBELLEK", lambda: {})
 
 
 def kat_red_haritasi(pid):
@@ -3925,7 +3940,7 @@ def kategori_dogrula(pid):
     return {"kontrol": kontrol, "red": sum(1 for x in red.values() if x == "x"), "ornek": ornek, "gecen": len(gecenler)}
 
 
-_KO_ONBELLEK = {}
+_KO_ONBELLEK = _P("_KO_ONBELLEK", lambda: {})
 
 
 def kat_ok_kumesi(pid):
@@ -3938,8 +3953,8 @@ def kat_ok_kumesi(pid):
     return d
 
 
-_AGAC_ONB = {}
-_UA_ONB = {"t": 0, "d": {}}
+_AGAC_ONB = _P("_AGAC_ONB", lambda: {})
+_UA_ONB = _P("_UA_ONB", lambda: {"t": 0, "d": {}})
 
 
 def pazar_agac(pid):
@@ -4042,7 +4057,7 @@ def kategori_id(pa, ayar, kategori, pid):
 # --------------------------------------------------------------------------
 PZ_GIRIS = "https://isortagimgiris.pazarama.com/connect/token"
 PZ_BASE = "https://isortagimapi.pazarama.com"
-_PZ_TOKEN = {"t": 0, "v": ""}
+_PZ_TOKEN = _P("_PZ_TOKEN", lambda: {"t": 0, "v": ""})
 
 
 def pazarama_token(ayar, zorla=False):
@@ -4220,7 +4235,7 @@ def pazarama_oto_dugumler(ayar):
     return out
 
 
-_PZ_OZ = {}  # categoryId -> (zaman, zorunlu özellikler n11 biçiminde)
+_PZ_OZ = _P("_PZ_OZ", lambda: {})  # categoryId -> (zaman, zorunlu özellikler n11 biçiminde)
 
 
 def pazarama_zorunlu_ozellikler(ayar, cid):
@@ -4388,7 +4403,7 @@ def pazarama_batch_goster(ayar, bid):
         st.json(j)
 
 
-_PZ_MARKALAR = {}
+_PZ_MARKALAR = _P("_PZ_MARKALAR", lambda: {})
 
 
 def pazarama_marka_ara(ayar, ad, en_fazla_sayfa=60):
@@ -7300,7 +7315,7 @@ def _kat_kelimeler(t):
     return kat_belirtec(t) - {"amp"}
 
 
-_BAGLAM_ONB = {}
+_BAGLAM_ONB = _P("_BAGLAM_ONB", lambda: {})
 GENEL_UST_KELIME = {"giyim", "akses", "urunl", "genel", "kate"}  # her yerde geçen, ayırt edici olmayan üst kategori kelimeleri (5 harfli kök)
 
 
@@ -8137,8 +8152,8 @@ def siparis_karti_css():
 </style>"""
 
 
-_SIP_TED = {}
-_SIP_FIYAT = {}  # barkod -> tedarikçi adı (sipariş kartında "kimden alınacak" göstermek için)
+_SIP_TED = _P("_SIP_TED", lambda: {})
+_SIP_FIYAT = _P("_SIP_FIYAT", lambda: {})  # barkod -> tedarikçi adı (sipariş kartında "kimden alınacak" göstermek için)
 
 
 def siparis_ted_doldur(urunler_df):
@@ -8231,11 +8246,11 @@ def siparis_karti(o, stok_harita, onek, anahtar="k"):
             st.json(o["ham"])
 
 
-_SIP_ORTAK = {}  # tüm oturumlar için ortak sipariş önbelleği: pid -> {"liste","hata","t"}
+_SIP_ORTAK = _P("_SIP_ORTAK", lambda: {})  # tüm oturumlar için ortak sipariş önbelleği: pid -> {"liste","hata","t"}
 
 
-_SIP_YOLDA = {}  # şu an arka planda çekilmekte olan pazarlar: pid -> başlangıç zamanı
-_SIP_KILIT = threading.Lock()
+_SIP_YOLDA = _P("_SIP_YOLDA", lambda: {})  # şu an arka planda çekilmekte olan pazarlar: pid -> başlangıç zamanı
+_SIP_KILIT = _P("_SIP_KILIT", threading.Lock)
 
 
 def _sip_arka_plan_cek(pid):
@@ -8965,7 +8980,7 @@ def tedarikci_stok_dagilimi(esik):
                          f"Stok >{max(esik, 1)}": g.apply(lambda x: int((x > max(esik, 1)).sum()))})
 
 
-_OZET_ONB = {"imza": None, "esik": None, "tablo": None}
+_OZET_ONB = _P("_OZET_ONB", lambda: {"imza": None, "esik": None, "tablo": None})
 
 
 def pazar_ozet_tablosu(df):
@@ -9076,7 +9091,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v3")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v4")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
