@@ -6565,16 +6565,29 @@ def kategori_tek_tus(pid):
     _UA_ONB["t"] = 0
     ornek, elenen = [], 0
     ukh_ = urun_kat_haritasi(pid)
+    _gk = {}  # stoklu ve GÖNDERİLEMEYEN ürünler: tedarikçi ana kategorisine göre {kat: [toplam, elenen, [örnek başlıklar]]}
+    _toplam_stoklu = 0
     for k_, b_, a_ in zip(s_["kategori"], s_["barkod"], s_["urun_adi"]):
+        _toplam_stoklu += 1
         if kat_sec(pa, ayarlar, k_, pid, b_):
             continue
+        _kk = str(k_).split(">>>")[0].strip() or "(kategorisiz)"
+        _g = _gk.setdefault(_kk, [0, 0, []])
+        _g[0] += 1
+        if len(_g[2]) < 3:
+            _g[2].append(str(a_)[:60])
         if kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_)):
+            _g[1] += 1
             elenen += 1
             if len(ornek) < 60:
                 cid = kategori_id(pa, ayarlar, k_, pid) or ukh_.get(str(b_))
                 j = idx.get(str(cid))
                 ornek.append({"Ürün": str(a_)[:80], "Atanmış kategori": dug[j]["yol"][-80:] if j is not None else str(cid)})
     ozet["elenen"] = elenen
+    ozet["stoklu"] = _toplam_stoklu
+    st.session_state[f"gonderilemeyen_{pid}"] = [
+        {"Tedarikçi kategorisi": k, "Gönderilemeyen ürün": v[0], "Güvenlik kapısı eledi": v[1], "Bulunamayan": v[0] - v[1], "Örnek ürünler": " | ".join(v[2])}
+        for k, v in sorted(_gk.items(), key=lambda kv: -kv[1][0])[:40]]
     st.session_state[f"dogrula_ornek_{pid}"] = ornek
     return ozet
 
@@ -6699,6 +6712,14 @@ def kategori_esleme_editoru(pid):
     if sonuc_:
         st.success(f"✅ {ad_}: {sonuc_['silinen_k'] + sonuc_['silinen_u']:,} şüpheli eşleşme silindi · {sonuc_['yeni_k']} kategori + {sonuc_['yeni_u']:,} ürün yeni eşleşti · "
                    f"kategorisi bulunamayan {sonuc_['bulunamayan']:,} ürün gönderilmeyecek · güvenlik kapısı {sonuc_.get('elenen', 0):,} ürünü daha ELEDİ (yanlış kategori riski).")
+        _gn = st.session_state.get(f"gonderilemeyen_{pid}")
+        if sonuc_.get("stoklu") is not None:
+            _gt = sum(x["Gönderilemeyen ürün"] for x in (_gn or []))
+            st.info(f"📊 Stoğu olan {sonuc_['stoklu']:,} ürünün {sonuc_['stoklu'] - sonuc_['bulunamayan'] - sonuc_.get('elenen', 0):,} kadarı kategoriyle gönderilebilir; "
+                    f"gönderilemeyenlerin kategoriye göre dökümü aşağıda (en kalabalık 40 kategori, toplam {_gt:,}).")
+        if _gn:
+            with st.expander("📋 Stoklu ama GÖNDERİLEMEYEN ürünler: hangi kategoriden kaç tane?", expanded=True):
+                st.dataframe(pd.DataFrame(_gn), hide_index=True, use_container_width=True)
         _eo = st.session_state.get(f"dogrula_ornek_{pid}")
         if _eo:
             with st.expander("🛡️ Güvenlik kapısının elediği ürünlerden örnekler (bunlar bu pazara gönderilmez)"):
@@ -6748,11 +6769,11 @@ def kategori_esleme_editoru(pid):
     bos_k = [k for k in adet.index if not mevcut.get(k)]
     m1, m2, m3 = st.columns(3)
     m1.metric("Eşleşmiş kategori", f"{len(esl_k):,}", f"{int(sum(adet[k] for k in esl_k)):,} ürün")
-    m2.metric("Eşleşmemiş kategori", f"{len(bos_k):,}", f"{int(sum(adet[k] for k in bos_k)):,} ürün", delta_color="off")
+    m2.metric("Kategori düzeyinde eşleşmemiş", f"{len(bos_k):,}", f"{int(sum(adet[k] for k in bos_k)):,} ürün (stoksuzlar ve başlıkla eşleşenler dahil)", delta_color="off")
     m3.metric("Toplam kategori", f"{len(adet):,}")
     st.info("**Tek yol:** 🪄 TEK TUŞ'a basın. Sonra 🔬 Tanı ile bir ürünü kontrol edin. Eski araçlar 'Gelişmiş araçlar'ın içinde.")
     if bos_k:
-        st.markdown("**En çok ürünü olan eşleşmemiş kategoriler** (önce bunları halledin)")
+        st.markdown("**Kategori düzeyinde eşleşmemiş olanlar** (başlıkla tek tek eşleşen ürünler bu listede de görünür; gerçek durum için TEK TUŞ sonrası çıkan döküme bakın)")
         st.dataframe(pd.DataFrame({"Tedarikçi kategorisi": bos_k[:15], "Ürün": [int(adet[k]) for k in bos_k[:15]]}), hide_index=True, use_container_width=True)
     if not st.toggle("🧰 Gelişmiş araçlar (başlıkla eşleme, kelimeyle toplu atama, elle tablo)", key=f"kat_gelismis_{pid}"):
         return
@@ -9209,7 +9230,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v8")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v9")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
