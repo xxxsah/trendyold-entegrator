@@ -6500,6 +6500,9 @@ def kategori_tek_tus(pid):
                 ozet["silinen_k"] += 1
             continue
         if ">>>" in ted:
+            if (not ted_kat_makul(ted, dug[j], _amb)) or tr_norm(ted.split(">>>")[0].strip()) in _cins_map:  # alt yol eşleşmesi de ürün tipi/cinsiyet kuralından geçmeli
+                esl.pop(ted)
+                ozet["silinen_k"] += 1
             continue
         if not (ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(ted)) and ted_kat_makul(ted, dug[j], _amb)):
             esl.pop(ted)
@@ -6536,11 +6539,14 @@ def kategori_tek_tus(pid):
             ozet["yeni_k"] += 1
     # 2b) ALT KATEGORİ YOLLARI: tedarikçinin her tam kategori yolu (ör. 'ELEKTRONİK>>>Cep Telefonu>>>Oto Aksesuarları') için tek karar
     yollar = Counter(yol_anahtari(k) for k in d_["kategori"].fillna("").astype(str) if k.count(">>>") >= 1)
-    yeni_yol = [y for y in yollar if y and y not in esl]
+    yeni_yol = [y for y in yollar if y and y not in esl and tr_norm(y.split(">>>")[0].strip()) not in _cins_map]
     if yeni_yol:
         pdf = pd.DataFrame({"barkod": yeni_yol, "urun_adi": [y.replace(">>>", " ") for y in yeni_yol], "kategori": ""})
         sy = urun_basligi_kategori_bul(pdf, dug)
         for b_, cid in zip(sy["barkod"], sy["id"]):
+            _jy = idx.get(str(cid))
+            if _jy is None or not ted_kat_makul(str(b_), dug[_jy], _amb):
+                continue
             esl[str(b_)] = str(cid)
             ozet["yeni_k"] += 1
     pa["kategori_eslesme"] = esl
@@ -9319,7 +9325,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v11")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v12")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
