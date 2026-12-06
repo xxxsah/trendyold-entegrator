@@ -4580,7 +4580,7 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
     try:
         try:
             taze = ayar_oku()
-            for _k in ("fiyat_sistemi", "fiyat_sabit", "acil_durdur", "zarar_korumasi", "stok_sifir", "kara_liste"):
+            for _k in ("fiyat_sistemi", "fiyat_sabit", "acil_durdur", "zarar_korumasi", "stok_sifir", "kara_liste", "pazar_ted_sifir"):
                 if _k in taze:
                     ayar[_k] = taze[_k]
         except Exception:
@@ -4594,6 +4594,9 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
             df = df.assign(_sk=_sk).sort_values("_sk", ascending=False, kind="stable").drop_duplicates("barkod", keep="first").drop(columns="_sk").reset_index(drop=True)
         df = fiyat_artis_uygula(ayar, pid, df)
         kara = kara_liste_maskesi(ayar, df) | stok_sifir_maskesi(ayar, df)
+        _pts = list((ayar.get("pazar_ted_sifir") or {}).get(pid) or [])
+        if _pts and "tedarikci" in df.columns:  # bu pazarda stoğu kapatılmış tedarikçiler (yalnızca bu pazara 0 gider)
+            kara = kara | df["tedarikci"].astype(str).isin([str(x) for x in _pts])
         if kara.any():  # kara listedeki ürünler pazarda satıştan kalksın (stok 0)
             df = df.copy()
             df.loc[kara, "stok"] = 0
@@ -7706,6 +7709,55 @@ def pazar_ozet(pid):
             st.rerun()
 
 
+def pazar_tedarikci_sifir_paneli(pid, ted_liste):
+    """Bu pazar yerinde, seçilen tedarikçinin TÜM ürünlerinin stoğunu 0 yapar (kalıcı; yalnızca bu pazarı etkiler, veritabanına ve diğer pazarlara dokunmaz).
+    'Tekrar aç' derseniz gerçek stoklar bu pazara yeniden gider."""
+    ad = PAZAR[pid]["ad"]
+    with st.expander(f"🔻 {ad}: tedarikçi bazında stoğu sıfırla / tekrar aç"):
+        st.caption(f"Seçtiğiniz tedarikçinin ürünleri YALNIZCA {ad} pazarında satıştan kalkar (stok 0 gider). Diğer pazarlar ve panel stokları değişmez. "
+                   "Kilit kalıcıdır: otomatik senkronlar da 0 göndermeye devam eder, 'Tekrar aç'a basana kadar.")
+        kapali = list((ayarlar.get("pazar_ted_sifir") or {}).get(pid) or [])
+        if kapali:
+            st.warning(f"{ad} pazarında stoğu kapalı tedarikçiler: " + ", ".join(kapali))
+        if not ted_liste:
+            st.info("Sistemde tedarikçi ürünü yok.")
+            return
+        bild = st.session_state.pop(f"pts_bild_{pid}", None)
+        if bild:
+            st.success(bild)
+        sec = st.selectbox("Tedarikçi", ted_liste, key=f"pts_sec_{pid}")
+        df_t = urunleri_oku()
+        df_t = df_t[df_t["tedarikci"].astype(str) == str(sec)]
+        st.caption(f"{sec}: {len(df_t):,} ürün, {int((df_t['stok'] > 0).sum()):,} tanesi stoklu. Durum: " + ("🔴 bu pazarda KAPALI" if sec in kapali else "🟢 açık"))
+        c1, c2 = st.columns(2)
+        bagli = pazar_bagli(ayarlar, pid) and pid in GUNCELLEYICI
+        onay = st.checkbox(f"Onaylıyorum: {sec} ürünleri {ad} pazarında satıştan kalksın", key=f"pts_onay_{pid}")
+        if gen(c1.button, f"🔻 {ad}: {sec} stoğunu SIFIRLA", key=f"pts_sifir_{pid}", disabled=not (bagli and onay and sec not in kapali)):
+            d_ = dict(ayarlar.get("pazar_ted_sifir") or {})
+            d_[pid] = sorted(set(list(d_.get(pid) or []) + [sec]))
+            ayarlar["pazar_ted_sifir"] = d_
+            ayar_yaz(ayarlar)
+            try:
+                with st.spinner(f"{ad} pazarına stok 0 gönderiliyor ({len(df_t):,} ürün)..."):
+                    ok, hata, ozet = pazara_gonder(ayarlar, pid, df_t)
+                st.session_state[f"pts_bild_{pid}"] = f"{sec}: {ad} pazarında stok 0 gönderildi (başarılı {ok}, hatalı {hata}). {ozet}"
+            except Exception as e:
+                st.session_state[f"pts_bild_{pid}"] = f"Kilit kondu ama gönderim hatası: {e}"
+            st.rerun()
+        if gen(c2.button, f"🟢 {ad}: {sec} stoğunu TEKRAR AÇ", key=f"pts_ac_{pid}", disabled=not (bagli and sec in kapali)):
+            d_ = dict(ayarlar.get("pazar_ted_sifir") or {})
+            d_[pid] = [x for x in (d_.get(pid) or []) if x != sec]
+            ayarlar["pazar_ted_sifir"] = d_
+            ayar_yaz(ayarlar)
+            try:
+                with st.spinner(f"{ad} pazarına gerçek stoklar gönderiliyor..."):
+                    ok, hata, ozet = pazara_gonder(ayarlar, pid, df_t)
+                st.session_state[f"pts_bild_{pid}"] = f"{sec}: {ad} pazarında yeniden açıldı (başarılı {ok}, hatalı {hata}). {ozet}"
+            except Exception as e:
+                st.session_state[f"pts_bild_{pid}"] = f"Kilit kalktı ama gönderim hatası: {e}"
+            st.rerun()
+
+
 def pazar_islemler(pid):
     p = PAZAR[pid]
     ad = p["ad"]
@@ -7721,6 +7773,8 @@ def pazar_islemler(pid):
     secili_ted = None
     if ted_liste:
         secili_ted = st.multiselect("Stok/fiyat gönderilecek tedarikçiler", ted_liste, default=ted_liste, key=f"{pid}_gond_ted")
+    if pid in GUNCELLEYICI:
+        pazar_tedarikci_sifir_paneli(pid, ted_liste)
     c1, c2, c3 = st.columns(3)
     if gen(c1.button, "🔄 Tam Senkronizasyon", key=f"b1_{pid}", type="primary", disabled=not bagli, help="Önce tedarikçi XML'lerini yeniler, sonra stok/fiyatı bu pazara gönderir."):
         st.session_state[k] = None
@@ -8180,7 +8234,7 @@ def siparis_karti(o, stok_harita, onek, anahtar="k"):
 _SIP_ORTAK = {}  # tüm oturumlar için ortak sipariş önbelleği: pid -> {"liste","hata","t"}
 
 
-_SIP_YOLDA = set()  # şu an arka planda çekilmekte olan pazarlar
+_SIP_YOLDA = {}  # şu an arka planda çekilmekte olan pazarlar: pid -> başlangıç zamanı
 _SIP_KILIT = threading.Lock()
 
 
@@ -8191,7 +8245,7 @@ def _sip_arka_plan_cek(pid):
         d_ = {"liste": [], "hata": str(e)[:200], "t": time.time()}
     _SIP_ORTAK[pid] = d_
     with _SIP_KILIT:
-        _SIP_YOLDA.discard(pid)
+        _SIP_YOLDA.pop(pid, None)
 
 
 def ana_siparisleri_yukle(zorla=False):
@@ -8199,6 +8253,12 @@ def ana_siparisleri_yukle(zorla=False):
     sayfa beklemez, eldeki (eski) veriyi hemen gösterir; yeni veri gelince sayfa kendini yeniler."""
     onbellek = st.session_state.setdefault("ana_sip", {})
     simdi = time.time()
+    with _SIP_KILIT:  # 150 sn'den uzun süren çekim zaman aşımı sayılır (kutu sonsuza kadar 'çekiliyor' demesin)
+        for p_, t0 in list(_SIP_YOLDA.items()):
+            if simdi - t0 > 150:
+                _SIP_YOLDA.pop(p_, None)
+                if p_ not in _SIP_ORTAK:
+                    _SIP_ORTAK[p_] = {"liste": [], "hata": "Zaman aşımı: pazar yeri 150 sn içinde yanıt vermedi. 'Yenile'ye basarak tekrar deneyin.", "t": simdi}
     for p_, d_ in list(_SIP_ORTAK.items()):  # başka oturumda ya da arka planda daha yeni çekilmişse onu kullan
         if p_ not in onbellek or d_["t"] > onbellek[p_]["t"]:
             onbellek[p_] = d_
@@ -8210,7 +8270,7 @@ def ana_siparisleri_yukle(zorla=False):
             with _SIP_KILIT:
                 if p in _SIP_YOLDA:
                     continue
-                _SIP_YOLDA.add(p)
+                _SIP_YOLDA[p] = simdi
             threading.Thread(target=_sip_arka_plan_cek, args=(p,), daemon=True).start()
     return onbellek
 
@@ -8220,6 +8280,8 @@ def ana_siparis_kutulari():
     b1, b2 = st.columns([4, 1])
     b1.markdown("### 🧾 Siparişler")
     zorla = bool(gen(b2.button, "🔄 Yenile", key="ana_sip_yenile"))
+    if zorla:
+        st.session_state["_sip_bekle"] = 0
     veri = ana_siparisleri_yukle(zorla)
     stok_harita = {}
     try:
@@ -8296,10 +8358,10 @@ def ana_siparis_kutulari():
 
 
 def sip_yenile_bekle():
-    """Arka planda sipariş çekimi sürüyorsa (en fazla ~30 sn) kısa bekleyip sayfayı yeniler; kullanıcı başka sayfaya geçerse durur."""
+    """Arka planda sipariş çekimi sürerken sayfayı 2 sn'de bir yeniler (en fazla ~160 sn); bitince ya da başka sayfaya geçilince durur."""
     if _SIP_YOLDA and st.session_state.get("sayfa") == "Anasayfa":
         n = st.session_state.get("_sip_bekle", 0)
-        if n < 15:
+        if n < 80:
             st.session_state["_sip_bekle"] = n + 1
             time.sleep(2)
             st.rerun()
