@@ -3926,7 +3926,7 @@ def kategori_dogrula(pid):
         u = str(ukh.get(b_, "") or "").strip()
         if not v and not u:
             continue
-        T = kat_belirtec(ad_) | kat_belirtec(kat_.replace(">>>", " "))
+        T = urun_belirtec(ad_, kat_)
 
         def gecerli(cid):
             j = idx.get(str(cid))
@@ -4004,7 +4004,7 @@ def kat_dogru(pid, cid, ad, kat):
     j = idx.get(str(cid))
     if j is None:
         return False
-    T = kat_belirtec(ad) | kat_belirtec(str(kat or "").replace(">>>", " "))
+    T = urun_belirtec(ad, kat)
     return bool(urun_kat_uygun_mu(dug[j], on[j], T, ad))
 
 
@@ -6123,7 +6123,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
     _gen_idx = [i for i, d in enumerate(dugumler)
                 if set(re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]).split(">")[-1]))) & GENEL_ALT_KELIME]
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
-        T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
+        T = urun_belirtec(ad, kat)
         _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad))) | set(re.findall(r"[a-z0-9]+", _kat_ad_norm(kat.split(">>>")[-1])))
         _pc = _cinsiyet_kumesi(T)
         _bw = re.findall(r"[a-z0-9]+", _kat_ad_norm(ad.split("|")[0]))
@@ -6225,7 +6225,7 @@ def esleme_denetimi(pid, pa):
                             j = idx.get(str(cid))
                             if j is None or b_ not in bil.index:
                                 continue
-                            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).replace(">>>", " "))
+                            T = urun_belirtec(str(bil.at[b_, "urun_adi"]), str(bil.at[b_, "kategori"]))
                             if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
                                 sup_u.append(b_)
                 st.session_state[f"den_{pid}"] = (sup_k, sup_u, uygun, kontrol_edilemedi, len(ukh or {}))
@@ -6489,6 +6489,8 @@ def kategori_tek_tus(pid):
     ana = d_["kategori"].fillna("").astype(str).map(lambda k: k.split(">>>")[0].strip())
     adet = ana[ana != ""].value_counts()
     # 1) şüpheli kayıtlar
+    _amb = cinsiyet_belirsizligi(dug)
+    _cins_map = kat_cinsiyet_haritasi()
     esl = dict(pa.get("kategori_eslesme") or {})
     for ted, cid in list(esl.items()):
         j = idx.get(str(cid))
@@ -6499,7 +6501,10 @@ def kategori_tek_tus(pid):
             continue
         if ">>>" in ted:
             continue
-        if not (ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(ted))):
+        if not (ptt_kategori_uyumu(ted, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(ted)) and ted_kat_makul(ted, dug[j], _amb)):
+            esl.pop(ted)
+            ozet["silinen_k"] += 1
+        elif tr_norm(ted.strip()) in _cins_map:  # cinsiyeti elle verilen kategori: ürün bazlı (cinsiyetli) eşleşir
             esl.pop(ted)
             ozet["silinen_k"] += 1
     ukh = dict(urun_kat_haritasi(pid) or {})
@@ -6516,17 +6521,17 @@ def kategori_tek_tus(pid):
                 continue
             if b_ not in bil.index:
                 continue
-            T = kat_belirtec(str(bil.at[b_, "urun_adi"])) | kat_belirtec(str(bil.at[b_, "kategori"]).replace(">>>", " "))
+            T = urun_belirtec(str(bil.at[b_, "urun_adi"]), str(bil.at[b_, "kategori"]))
             if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
                 ukh.pop(b_)
                 ozet["silinen_u"] += 1
     # 2) eşleşmemiş tedarikçi kategorileri: yalnızca sıkı uyum
     for k in adet.index:
-        if esl.get(k):
+        if esl.get(k) or tr_norm(str(k).strip()) in _cins_map:
             continue
         i_, y_, g_ = kategori_oner(k, dug)
         j = idx.get(str(i_))
-        if i_ and g_ == "yuksek" and j is not None and ptt_kategori_uyumu(k, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(k)):
+        if i_ and g_ == "yuksek" and j is not None and ptt_kategori_uyumu(k, dug[j]["yol"]) and baglam_uygun(on[j], _kat_kelimeler(k)) and ted_kat_makul(k, dug[j], _amb):
             esl[k] = str(i_)
             ozet["yeni_k"] += 1
     # 2b) ALT KATEGORİ YOLLARI: tedarikçinin her tam kategori yolu (ör. 'ELEKTRONİK>>>Cep Telefonu>>>Oto Aksesuarları') için tek karar
@@ -6659,7 +6664,7 @@ def kategori_tani(pid, barkod):
             dug_ = globals()[_KAT_YUKLEYICI[pid]](ayarlar)
             out.append(f"Pazar kategori ağacı: {len(dug_):,} uç kategori yüklü.")
             on_ = baglam_onhazirla(dug_)
-            T_ = kat_belirtec(ad_t) | kat_belirtec(kat.replace(">>>", " "))
+            T_ = urun_belirtec(ad_t, kat)
             kel_ = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad_t))) | set(re.findall(r"[a-z0-9]+", _kat_ad_norm(kat.split(">>>")[-1])))
             sonkel = _kat_ad_norm(p[-1]) if p else ""
             adaylar = [(j, d) for j, d in enumerate(dug_) if sonkel and sonkel in _kat_ad_norm(str(d["yol"]).split(">")[-1])]
@@ -6728,6 +6733,16 @@ def kategori_esleme_editoru(pid):
         if _eo:
             with st.expander("🛡️ Güvenlik kapısının elediği ürünlerden örnekler (bunlar bu pazara gönderilmez)"):
                 st.dataframe(pd.DataFrame(_eo), hide_index=True)
+    with st.expander("👕 Başlığında cinsiyet yazmayan kategoriler (T-Shirt, Mont, Kazak, Ceket…): varsayılan cinsiyet"):
+        st.caption("Hepsiburada'da 'Erkek T-Shirt' / 'Kadın T-Shirt' ayrı kategori. Başlıkta cinsiyet yoksa ürün gönderilemez. Bir tedarikçi kategorisinin tüm ürünleri aynı cinsiyetteyse "
+                   "buraya her satıra 'Kategori=Erkek' yazın (Kadın, Erkek, Bebek, Çocuk). Başlığında cinsiyet yazan ürünler kendi cinsiyetiyle gider. "
+                   "Cinsiyetleri karışık olan kategoriyi YAZMAYIN: yanlış kategoriye gider.")
+        _cm = st.text_area("Kategori=Cinsiyet (her satıra bir tane)", value=str(ayarlar.get("kat_cinsiyet_metin", "") or ""), key=f"kat_cins_metin_{pid}", height=110,
+                           placeholder="T-Shirt=Erkek\nMont=Kadın")
+        if gen(st.button, "Kaydet (sonra TEK TUŞ'a basın)", key=f"kat_cins_kaydet_{pid}"):
+            ayarlar["kat_cinsiyet_metin"] = _cm
+            ayar_yaz(ayarlar)
+            st.success("Kaydedildi.")
     t1, t2 = st.columns(2)
     if gen(t1.button, f"🪄 TEK TUŞ: {ad_} kategorilerini otomatik düzelt", key=f"tek_tus_btn_{pid}", type="primary",
            help="Şüpheli eşleşmeleri siler, güvenle eşleşenleri kaydeder, kalan ürünleri başlığına göre eşler. Emin olmadığı ürünü bırakır; yanlış kategoriye ürün göndermez."):
@@ -7456,6 +7471,76 @@ CINSIYET_KELIME = {"kadin", "erkek", "cocuk", "unise", "bebek", "bayan", "genel"
 def _kat_kelimeler(t):
     t = html.unescape(str(t or "")).replace("&", " ")
     return kat_belirtec(t) - {"amp"}
+
+
+_CINS_ONB = {}
+_CINS_ANLAM = {"kadin": "kadin", "bayan": "kadin", "kadın": "kadin", "erkek": "erkek", "bay": "erkek", "bebek": "bebek", "cocuk": "cocuk", "çocuk": "cocuk", "kiz": "kiz", "kız": "kiz"}
+
+
+def kat_cinsiyet_haritasi():
+    """Ayarlar'daki 'T-Shirt=Erkek' satırlarından {tedarikçi ana kategorisi(küçük harf): cinsiyet kökü}. Başlıkta cinsiyet yazmayan kategoriler için."""
+    try:
+        metin = str(ayarlar.get("kat_cinsiyet_metin", "") or "")
+    except Exception:
+        return {}
+    if metin in _CINS_ONB:
+        return _CINS_ONB[metin]
+    h = {}
+    for satir in metin.splitlines():
+        if "=" not in satir:
+            continue
+        k, v = satir.rsplit("=", 1)
+        g = _CINS_ANLAM.get(tr_norm(v.strip()).translate(str.maketrans("ç", "c")))
+        if k.strip() and g:
+            h[tr_norm(k.strip())] = g
+    _CINS_ONB.clear()
+    _CINS_ONB[metin] = h
+    return h
+
+
+def urun_belirtec(ad, kat):
+    """Ürünün başlık+kategori kelime kümesi. Başlıkta/kategoride cinsiyet yoksa ve o kategori için varsayılan cinsiyet tanımlıysa ona eklenir."""
+    kat = str(kat or "")
+    T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
+    h = kat_cinsiyet_haritasi()
+    if h and not _cinsiyet_kumesi(T):
+        g = h.get(tr_norm(kat.split(">>>")[0].strip()))
+        if g:
+            T = T | {g}
+    return T
+
+
+def ted_kat_makul(ted, d, belirsiz):
+    """Tedarikçi KATEGORİSİ → pazar yaprağı eşleşmesi makul mü? (1) Yaprak cinsiyetliyse ve aynı adlı kardeş yapraklar farklı cinsiyetteyse
+    (Erkek/Kadın/Bebek Mont) cinsiyet belli olmadan seçilemez. (2) Tedarikçi kategorisinin SON kelimesi (ürün tipi) yaprak adında olmalı
+    ('Fantazi Gecelik' → 'Fantazi' müzik türü olamaz)."""
+    ted = str(ted)
+    parca = ted.split(">>>")
+    Tk = kat_belirtec(ted.replace(">>>", " "))
+    g = kat_cinsiyet_haritasi().get(tr_norm(parca[0].strip()))
+    if g and not _cinsiyet_kumesi(Tk):
+        Tk = Tk | {g}
+    kc, pc = _cinsiyet_kumesi(d.get("tum") or set()), _cinsiyet_kumesi(Tk)
+    if kc:
+        if pc and not (pc & kc):
+            return False
+        if not pc and len(belirsiz.get(frozenset(d["son"] - CINSIYET_KELIME), ())) > 1:
+            return False
+    kel = html.unescape(parca[-1]).replace("&", " ").split()
+    if kel:
+        bas = kat_belirtec(kel[-1])  # 'T-Shirt' tek kelime olarak kalır
+        if bas and not (bas & d["son"]):
+            return False
+    return True
+
+
+def cinsiyet_belirsizligi(dug):
+    h = {}
+    for d in dug:
+        kc = _cinsiyet_kumesi(d.get("tum") or set())
+        if kc:
+            h.setdefault(frozenset(d["son"] - CINSIYET_KELIME), set()).add(frozenset(kc))
+    return h
 
 
 _BAGLAM_ONB = _P("_BAGLAM_ONB", lambda: {})
@@ -9234,7 +9319,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v10")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v11")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
