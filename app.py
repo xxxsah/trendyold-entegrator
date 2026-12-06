@@ -3679,7 +3679,15 @@ def kat_belirtec(t):
     for _e, _y in (("t-shirt", "tshirt"), ("t shirt", "tshirt"), ("tisort", "tshirt"), ("sweat shirt", "sweatshirt"), ("kapsonlu", "kapuson"), ("kapüşonlu", "kapuson")):
         m = m.replace(_e, _y)  # eş anlamlı yazımlar aynı kök olsun (Tişört = T-Shirt)
     dur = {"ve", "ile", "icin", "diger"}
-    return {w[:5] for w in re.findall(r"[a-z0-9]+", m) if len(w) > 1 and w not in dur}
+    m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
+
+    def _kok(w):  # çoğul/iyelik eki: piller = pil, uçları = uç
+        if len(w) >= 7 and w.endswith(("leri", "lari")):
+            return w[:-4]
+        if len(w) >= 6 and w.endswith(("ler", "lar")):
+            return w[:-3]
+        return w
+    return {_kok(w)[:5] for w in re.findall(r"[a-z0-9]+", m) if len(w) > 1 and w not in dur}
 
 
 def trendruum_agac_yukle(ayar):
@@ -6120,6 +6128,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 indeks.setdefault(t, []).append(i)
     satirlar = []
     _on = baglam_onhazirla(dugumler)
+    idx_ = {id(d): i for i, d in enumerate(dugumler)}
     _gen_idx = [i for i, d in enumerate(dugumler)
                 if set(re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]).split(">")[-1]))) & GENEL_ALT_KELIME]
     for barkod, ad, kat in zip(df["barkod"].astype(str), df["urun_adi"].astype(str), df["kategori"].fillna("").astype(str)):
@@ -6159,9 +6168,13 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
             _aday_tum.append((puan, d, tip, _pos(d)))
         if _aday_tum:  # ürün tipi (baş isim) başlıkta en SONDAKİ kategori adıdır; daha öndeki ('Babet', 'Sneaker') sıfat sayılır
             _mp = max(x[3] for x in _aday_tum)
-            for puan, d, tip, _ps in _aday_tum:
-                if _ps == _mp and puan > en_puan:
+            for puan, d, tip, _ps in sorted(_aday_tum, key=lambda x: -x[0]):
+                if _ps == _mp:
+                    _ji = idx_.get(id(d))
+                    if _ji is not None and not urun_kat_uygun_mu(d, _on[_ji], T, ad):
+                        continue  # gönderim kapısının reddedeceği adayı seçme (ör. 'Gecelik' → Müzik > Fantazi)
                     en, en_puan, en_tip = d, puan, tip
+                    break
         if en is None:  # ara-düğüm kuralı: 'Küpe' başlıkta var, malzeme yok → 'Bijuteri Küpe' gibi genel alt kategori
             _ad, _a0 = [], -1
             for i in _gen_idx:
@@ -9325,7 +9338,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v12")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v13")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
