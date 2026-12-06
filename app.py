@@ -268,6 +268,10 @@ def bulut_yedek_gonder(zorla=False):
     """Ayarları ve durum_kv tablosunu parolayla şifreleyip özel gist'e yazar (en sık 30 sn'de bir). Hata olursa sessizce atlar."""
     cfg = bulut_yedek_ayari()
     if not cfg or _yerel_ayar_bos():  # boş/sıfırlanmış ayarla iyi yedeğin üzerine ASLA yazma
+        if zorla:
+            _BULUT_DURUM.update({"zaman": simdi_tr().strftime("%Y-%m-%d %H:%M"), "ok": False, "kod": None,
+                                 "hata": ("Secrets eksik/okunamadı (YEDEK_GITHUB_TOKEN, YEDEK_GIST_ID, YEDEK_PAROLA)." if not cfg else
+                                          "Bu sunucuda yerel ayarlar BOŞ (sunucu sıfırlanmış); iyi yedeğin üzerine yazmamak için gönderilmedi. Aşağıdaki geri yükleme düğmesini kullanın.")})
         return False
     with _BULUT_KILIT:
         if not zorla and time.time() - _BULUT_SON[0] < 30:
@@ -7265,7 +7269,10 @@ def genel_ayarlar(sifre):
     if bulut_yedek_ayari():
         st.success("☁️ Otomatik bulut yedeği AÇIK: ayarlar ve kategori eşleştirmeleri her kayıtta ve her senkronda şifreli olarak özel gist'e yedeklenir; sunucu sıfırlanırsa kendiliğinden geri yüklenir.")
         if gen(st.button, "☁️ Şimdi bulut yedeği al", key="bulut_yedek_simdi"):
-            st.success("Yedeklendi.") if bulut_yedek_gonder(zorla=True) else st.error("Yedeklenemedi (ayrıntı aşağıda).")
+            if bulut_yedek_gonder(zorla=True):
+                st.success("Yedeklendi.")
+            else:
+                st.error("Yedeklenemedi (ayrıntı aşağıda).")
         _bd = _BULUT_DURUM
         if _bd.get("ok") is True:
             st.caption(f"Son başarılı yedek: {_bd['zaman']} · {_bd['kb']:,} KB · {_bd['kv']:,} kayıt (kategori/eşleşme/durum)")
@@ -7273,6 +7280,14 @@ def genel_ayarlar(sifre):
             st.error(f"Son yedek BAŞARISIZ ({_bd['zaman']}): HTTP {_bd.get('kod')} {_bd.get('hata')}")
         else:
             st.caption("Bu oturumdan beri henüz yedek denenmedi; 'Şimdi bulut yedeği al'a basarak sınayın.")
+        if _yerel_ayar_bos():
+            st.warning("Bu sunucuda yerel ayarlar boş görünüyor. Bulut yedeği YEDEK_PAROLA ile şifrelidir; yedek alınırken kullanılan ESKİ parola Secrets'ta olmalı. "
+                       "Gerekirse YEDEK_PAROLA'yı geçici olarak eski değere döndürüp geri yükleyin, sonra yeni parolaya geçip yeniden yedek alın.")
+            if gen(st.button, "♻️ Bulut yedeğinden geri yükle", key="bulut_geri_simdi"):
+                _ok2, _m2 = bulut_yedek_geri_yukle()
+                (st.success if _ok2 else st.error)(_m2)
+                if _ok2:
+                    st.rerun()
     else:
         st.warning("☁️ Otomatik bulut yedeği KAPALI: Streamlit Cloud'da Reboot/yeni yüklemede ayarlar silinir. "
                    "Streamlit Secrets'a YEDEK_GITHUB_TOKEN, YEDEK_GIST_ID, YEDEK_PAROLA ekleyerek açın (adımlar sohbette).")
@@ -9194,7 +9209,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v7")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v8")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
