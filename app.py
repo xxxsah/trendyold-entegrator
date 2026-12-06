@@ -408,7 +408,13 @@ def baglan():
     return conn
 
 
+_DB_HAZIR = {"ok": False}
+
+
 def db_olustur():
+    if _DB_HAZIR["ok"] and DB_DOSYA.exists():
+        return
+    _DB_HAZIR["ok"] = True
     with closing(baglan()) as c:
         c.execute("""CREATE TABLE IF NOT EXISTS urunler (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -516,7 +522,31 @@ def pazar_isaretle(pazar, ok_list, hata_list):
         c.commit()
 
 
+_URUN_ONB = {"imza": None, "df": None}
+_URUN_KILIT = threading.Lock()
+
+
+def _urun_imzasi():
+    """Veritabanı dosyasının (ve WAL'ının) değişim imzası: ürün tablosu değişmediyse yeniden okunmaz."""
+    try:
+        a = os.stat(DB_DOSYA)
+        try:
+            w = os.stat(str(DB_DOSYA) + "-wal")
+            wi = (w.st_mtime_ns, w.st_size)
+        except OSError:
+            wi = (0, 0)
+        return (a.st_mtime_ns, a.st_size, wi)
+    except OSError:
+        return None
+
+
 def urunleri_oku():
+    """Ürün tablosunu okur. Her sayfa geçişinde 65 bin satırı baştan okumamak için dosya imzasına göre önbellekler;
+    çağıran her seferinde KOPYA alır (kendi üzerinde değişiklik yapabilir)."""
+    imza = _urun_imzasi()
+    with _URUN_KILIT:
+        if imza is not None and _URUN_ONB["imza"] == imza and _URUN_ONB["df"] is not None:
+            return _URUN_ONB["df"].copy()
     with closing(baglan()) as c:
         df = pd.read_sql("SELECT * FROM urunler", c)
     if not df.empty:
@@ -524,7 +554,9 @@ def urunleri_oku():
         df["stok"] = pd.to_numeric(df["stok"], errors="coerce").fillna(0).astype(int)
         for _k in ("grup", "beden", "renk"):
             df[_k] = df[_k].fillna("").astype(str) if _k in df.columns else ""
-    return df
+    with _URUN_KILIT:
+        _URUN_ONB["imza"], _URUN_ONB["df"] = imza, df
+    return df.copy()
 
 
 # --------------------------------------------------------------------------
@@ -1252,8 +1284,20 @@ def stok_yedegi_al(ad, df):
     return True
 
 
+_SAGLIK_ONB = {"imza": None, "v": None}
+
+
 def stok_saglik():
-    """(toplam urun, stoklu urun, yedekte stoklu urun)"""
+    """(toplam urun, stoklu urun, yedekte stoklu urun) — dosya imzası değişmedikçe önbellekten."""
+    imza = _urun_imzasi()
+    if imza is not None and _SAGLIK_ONB["imza"] == imza:
+        return _SAGLIK_ONB["v"]
+    v = _stok_saglik_oku()
+    _SAGLIK_ONB["imza"], _SAGLIK_ONB["v"] = imza, v
+    return v
+
+
+def _stok_saglik_oku():
     with closing(baglan()) as c:
         toplam = c.execute("SELECT COUNT(*) FROM urunler").fetchone()[0]
         stoklu = c.execute("SELECT COUNT(*) FROM urunler WHERE CAST(stok AS INTEGER) > 0").fetchone()[0]
@@ -5058,6 +5102,147 @@ def siparis_stok_kontrol(ayar):
     return uyarilar
 
 
+# --------------------------------------------------------------------------
+# PTT AVM / İdefix / Pazarama sipariş çekme (EN İYİ ÇABA: yanıt alan adları esnek okunur, ham yanıt SIPARIS_TANI'ya yazılır)
+# --------------------------------------------------------------------------
+def _sip_liste_bul(j, derinlik=0):
+    """Yanıtın içindeki sipariş listesini bulur (data/content/items/orders/result/list... iç içe olabilir)."""
+    if isinstance(j, list):
+        return [x for x in j if isinstance(x, dict)]
+    if not isinstance(j, dict) or derinlik > 3:
+        return []
+    for k in ("orders", "data", "content", "items", "result", "results", "list", "records", "shipments", "packages", "orderList"):
+        v = j.get(k)
+        if isinstance(v, list) and v and isinstance(v[0], dict):
+            return v
+    for k in ("data", "result", "content", "payload"):
+        if isinstance(j.get(k), dict):
+            r = _sip_liste_bul(j[k], derinlik + 1)
+            if r:
+                return r
+    return []
+
+
+def _ilk(p, *anahtarlar, varsayilan=""):
+    for k in anahtarlar:
+        if isinstance(p, dict) and p.get(k) not in (None, "", [], {}):
+            return p[k]
+    return varsayilan
+
+
+def siparis_durum_genel(d):
+    t = tr_norm(str(d if d is not None else ""))
+    if any(x in t for x in ("iptal", "cancel", "iade", "return", "refund", "unsupplied")):
+        return "iptal"
+    if any(x in t for x in ("teslim edildi", "delivered", "completed", "tamamlandi")):
+        return "teslim"
+    if any(x in t for x in ("shipped", "kargoda", "intransit", "in transit", "gonderildi", "yolda", "kargolandi")):
+        return "kargoda"
+    if any(x in t for x in ("picking", "packaged", "hazir", "ready", "invoiced", "hazirlan", "paketlendi", "approved", "onaylandi")):
+        return "hazir"
+    return "yeni"
+
+
+def siparis_normalle_genel(pid, p):
+    adr = _ilk(p, "shippingAddress", "shipmentAddress", "deliveryAddress", "address", "customerAddress", varsayilan={})
+    musteri = _ilk(p, "customer", "buyer", "customerInfo", varsayilan={})
+    if not isinstance(adr, dict):
+        adr = {"address": adr}
+    if not isinstance(musteri, dict):
+        musteri = {"fullName": musteri}
+    kalemler = _ilk(p, "items", "lines", "orderItems", "orderLines", "products", "orderItemList", "details", varsayilan=[])
+    kalemler = [k for k in kalemler if isinstance(k, dict)] if isinstance(kalemler, list) else []
+    alici = (_ilk(adr, "fullName", "name", "receiverName", "recipientName") or _ilk(musteri, "fullName", "name")
+             or _ilk(p, "customerName", "buyerName", "receiverName", "customerFullName", "fullName")
+             or (f"{_ilk(adr, 'firstName')} {_ilk(adr, 'lastName')}".strip()) or "Müşteri")
+    adres = ", ".join(str(x) for x in (_ilk(adr, "fullAddress", "address", "addressDetail", "addressLine"), _ilk(adr, "district", "town", "ilce"),
+                                       _ilk(adr, "city", "il")) if x)
+    urunler = [{"ad": str(_ilk(k, "productName", "name", "title", "itemName", "urunAdi")),
+                "sku": str(_ilk(k, "merchantSku", "vendorStockCode", "stockCode", "sku", "barcode", "productCode", "stokKodu")),
+                "adet": _ilk(k, "quantity", "amount", "qty", "adet", varsayilan=1),
+                "fiyat": _ilk(k, "price", "unitPrice", "salePrice", "totalPrice", "dueAmount", varsayilan=None)} for k in kalemler]
+    return {
+        "pid": pid, "id": str(_ilk(p, "id", "orderId", "orderID", "shipmentId", "packageId", "orderNumber", "orderNo")),
+        "no": str(_ilk(p, "orderNumber", "orderNo", "orderId", "number", "id")),
+        "tarih": tr_tarih(_ilk(p, "orderDate", "createdDate", "createdAt", "created_at", "creationDate", "date", "siparisTarihi", varsayilan=None)),
+        "durum": siparis_durum_genel(_ilk(p, "status", "orderStatus", "shipmentPackageStatus", "state", "statusName", "durum")),
+        "alici": str(alici), "adres": adres, "urunler": urunler,
+        "tutar": _ilk(p, "totalPrice", "totalAmount", "grandTotal", "total", "amount", "orderTotal", "dueAmount", varsayilan=None),
+        "kargo": str(_ilk(p, "cargoProviderName", "cargoCompany", "cargoName", "shippingCompany", "carrier", "cargo")),
+        "barkod": str(_ilk(p, "cargoTrackingNumber", "trackingNumber", "cargoBarcode", "trackingNo", "cargoTrackingNo")),
+    }
+
+
+def _sip_istek(ad, yontem, url, **kw):
+    """Tek adres denemesi: (liste ya da None, kayıt). Ham sonucu SIPARIS_TANI['<ad>'] altına ekler."""
+    try:
+        r = http(yontem, url, tries=1, timeout=40, **kw)
+        try:
+            j = r.json()
+        except Exception:
+            j = None
+        liste = _sip_liste_bul(j) if r.status_code == 200 else []
+        SIPARIS_TANI.setdefault(ad, []).append({"istek": f"{yontem} {url}"[:160], "kod": r.status_code, "adet": len(liste), "yanit": (r.text or "")[:500]})
+        return (liste if r.status_code == 200 else None), r.status_code
+    except Exception as e:
+        SIPARIS_TANI.setdefault(ad, []).append({"istek": f"{yontem} {url}"[:160], "hata": str(e)[:200]})
+        return None, 0
+
+
+def _tr_zaman(sn_once=0, gun=0):
+    return (simdi_tr() - timedelta(days=gun, seconds=sn_once))
+
+
+def pazarama_siparisler(ayar, saat=96):
+    """Pazarama: POST /order/getOrdersForApi (PTT/İdefix gibi dokümana erişemedim; birkaç gövde biçimi denenir). 28 günlük pencere sınırı."""
+    SIPARIS_TANI.pop("pazarama", None)
+    bit = _tr_zaman() + timedelta(minutes=1)
+    bas = max(_tr_zaman(gun=27), _tr_zaman(sn_once=int(saat) * 3600))
+    f = "%Y-%m-%dT%H:%M"
+    h = {"Authorization": f"Bearer {pazarama_token(ayar)}", "Content-Type": "application/json"}
+    govdeler = [{"pageSize": 100, "pageNumber": 1, "startDate": bas.strftime(f), "endDate": bit.strftime(f)},
+                {"PageSize": 100, "PageNumber": 1, "StartDate": bas.strftime(f), "EndDate": bit.strftime(f)}]
+    for g in govdeler:
+        liste, kod = _sip_istek("pazarama", "POST", f"{PZ_BASE}/order/getOrdersForApi", json=g, headers=h)
+        if liste is not None:
+            return [siparis_normalle_genel("pazarama", x) for x in liste]
+    liste, kod = _sip_istek("pazarama", "GET", f"{PZ_BASE}/order/getOrdersForApi", headers=h,
+                            params={"PageSize": 100, "PageNumber": 1, "StartDate": bas.strftime(f), "EndDate": bit.strftime(f)})
+    if liste is not None:
+        return [siparis_normalle_genel("pazarama", x) for x in liste]
+    raise RuntimeError("Pazarama siparişleri alınamadı (ayrıntı için Pazarama > Siparişler sayfasındaki 'Çekme ayrıntısı'na bakın).")
+
+
+def idefix_siparisler(ayar, saat=96):
+    """İdefix: GET /oms/{satıcı}/list-v2 (alan adları doğrulanamadı; esnek okunur)."""
+    SIPARIS_TANI.pop("idefix", None)
+    v = kimlik(ayar, "idefix_satici_id")
+    h = idefix_header(ayar)
+    bas = _tr_zaman(sn_once=int(saat) * 3600)
+    bit = _tr_zaman()
+    deneme = [{"page": 1, "limit": 100},
+              {"page": 1, "limit": 100, "startDate": bas.strftime("%Y-%m-%d"), "endDate": bit.strftime("%Y-%m-%d")},
+              {"pageNumber": 1, "pageSize": 100}]
+    for prm in deneme:
+        liste, kod = _sip_istek("idefix", "GET", f"{ID_BASE}/oms/{v}/list-v2", headers=h, params=prm)
+        if liste is not None:
+            return [siparis_normalle_genel("idefix", x) for x in liste]
+    raise RuntimeError("İdefix siparişleri alınamadı (ayrıntı için İdefix > Siparişler sayfasındaki 'Çekme ayrıntısı'na bakın).")
+
+
+def ptt_siparisler(ayar, saat=96):
+    """PTT AVM: sipariş adresini dokümana erişemediğim için olası adresler denenir; hangisi 200 verirse o kullanılır, tümü ham yanıtla kaydedilir."""
+    SIPARIS_TANI.pop("ptt", None)
+    bas = _tr_zaman(sn_once=int(saat) * 3600)
+    bit = _tr_zaman()
+    prm = {"page": 0, "size": 100, "startDate": bas.strftime("%Y-%m-%d"), "endDate": bit.strftime("%Y-%m-%d")}
+    for yol in ("orders", "orders/list", "order/list", "orders/all", "shipments"):
+        liste, kod = _sip_istek("ptt", "GET", f"{PTT_BASE}/{yol}", headers=ptt_header(ayar), params=prm)
+        if liste is not None:
+            return [siparis_normalle_genel("ptt", x) for x in liste]
+    raise RuntimeError("PTT AVM sipariş adresi bulunamadı (ayrıntı için PTT AVM > Siparişler sayfasındaki 'Çekme ayrıntısı'na bakın).")
+
+
 def siparis_cek(ayar, pid, saat=None):
     if pid == "trendyol":
         s_, k_, x_ = (kimlik(ayar, a) for a in ("trendyol_seller_id", "trendyol_key", "trendyol_secret"))
@@ -5115,6 +5300,12 @@ def siparis_cek(ayar, pid, saat=None):
         return sonuc
     if pid == "trendruum":
         return [siparis_normalle_tr(x) for x in trendruum_siparisler(ayar)]
+    if pid == "pazarama":
+        return pazarama_siparisler(ayar, int(saat) if saat else 96)
+    if pid == "idefix":
+        return idefix_siparisler(ayar, int(saat) if saat else 96)
+    if pid == "ptt":
+        return ptt_siparisler(ayar, int(saat) if saat else 96)
     raise RuntimeError(f"{PAZAR_AD.get(pid, pid)} için sipariş çekme desteklenmiyor.")
 
 
@@ -7859,7 +8050,7 @@ PANEL_ADRES = {
     "n11": "https://so.n11.com/", "trendruum": "https://www.trendruum.com/", "idefix": "https://merchant.idefix.com/",
     "ptt": "https://merchant.pttavm.com/", "pazarama": "https://isortagim.pazarama.com/",
 }
-SIPARIS_PAZARLARI = ("hb", "trendyol", "n11", "trendruum")
+SIPARIS_PAZARLARI = ("hb", "trendyol", "n11", "trendruum", "ptt", "idefix", "pazarama")
 
 
 def _e(x):
@@ -7989,31 +8180,38 @@ def siparis_karti(o, stok_harita, onek, anahtar="k"):
 _SIP_ORTAK = {}  # tüm oturumlar için ortak sipariş önbelleği: pid -> {"liste","hata","t"}
 
 
+_SIP_YOLDA = set()  # şu an arka planda çekilmekte olan pazarlar
+_SIP_KILIT = threading.Lock()
+
+
+def _sip_arka_plan_cek(pid):
+    try:
+        d_ = {"liste": siparis_cek(ayarlar, pid, 72), "hata": None, "t": time.time()}
+    except Exception as e:
+        d_ = {"liste": [], "hata": str(e)[:200], "t": time.time()}
+    _SIP_ORTAK[pid] = d_
+    with _SIP_KILIT:
+        _SIP_YOLDA.discard(pid)
+
+
 def ana_siparisleri_yukle(zorla=False):
-    """Bağlı pazarların siparişlerini önbelleğe alır (5 dk, oturumlar arası ortak). Pazarlar AYNI ANDA çekilir;
-    hata bir pazarı diğerlerinden ayırmaz."""
-    import concurrent.futures as cf
+    """Bağlı pazarların siparişlerini önbelleğe alır (5 dk, oturumlar arası ortak). Çekim ARKA PLANDA yapılır:
+    sayfa beklemez, eldeki (eski) veriyi hemen gösterir; yeni veri gelince sayfa kendini yeniler."""
     onbellek = st.session_state.setdefault("ana_sip", {})
     simdi = time.time()
-    for p_, d_ in list(_SIP_ORTAK.items()):  # başka oturumda daha yeni çekilmişse onu kullan
+    for p_, d_ in list(_SIP_ORTAK.items()):  # başka oturumda ya da arka planda daha yeni çekilmişse onu kullan
         if p_ not in onbellek or d_["t"] > onbellek[p_]["t"]:
             onbellek[p_] = d_
-    bekleyen = [p for p in SIPARIS_PAZARLARI if pazar_bagli(ayarlar, p)
-                and (zorla or p not in onbellek or simdi - onbellek[p]["t"] > 300)]
-    if not bekleyen:
-        return onbellek
-
-    def cek(pid):
-        try:
-            return pid, {"liste": siparis_cek(ayarlar, pid, 72), "hata": None, "t": simdi}
-        except Exception as e:
-            return pid, {"liste": [], "hata": str(e)[:200], "t": simdi}
-
-    with st.spinner("Siparişler çekiliyor..."):
-        with cf.ThreadPoolExecutor(max_workers=len(bekleyen)) as ex:
-            for pid, d_ in ex.map(cek, bekleyen):
-                onbellek[pid] = d_
-                _SIP_ORTAK[pid] = d_
+    for p in SIPARIS_PAZARLARI:
+        if not pazar_bagli(ayarlar, p):
+            continue
+        eski = onbellek.get(p)
+        if zorla or eski is None or simdi - eski["t"] > 300:
+            with _SIP_KILIT:
+                if p in _SIP_YOLDA:
+                    continue
+                _SIP_YOLDA.add(p)
+            threading.Thread(target=_sip_arka_plan_cek, args=(p,), daemon=True).start()
     return onbellek
 
 
@@ -8046,6 +8244,9 @@ def ana_siparis_kutulari():
                     aktif = []
                 elif not pazar_bagli(ayarlar, pid):
                     icerik = "API bilgileri eksik."
+                    aktif = []
+                elif d is None and pid in _SIP_YOLDA:
+                    icerik = "⏳ Siparişler çekiliyor…"
                     aktif = []
                 elif d and d["hata"]:
                     icerik = f"⚠️ Hata: {_e(d['hata'])}"
@@ -8094,10 +8295,22 @@ def ana_siparis_kutulari():
                     st.rerun()
 
 
+def sip_yenile_bekle():
+    """Arka planda sipariş çekimi sürüyorsa (en fazla ~30 sn) kısa bekleyip sayfayı yeniler; kullanıcı başka sayfaya geçerse durur."""
+    if _SIP_YOLDA and st.session_state.get("sayfa") == "Anasayfa":
+        n = st.session_state.get("_sip_bekle", 0)
+        if n < 15:
+            st.session_state["_sip_bekle"] = n + 1
+            time.sleep(2)
+            st.rerun()
+    else:
+        st.session_state["_sip_bekle"] = 0
+
+
 def pazar_siparis(pid):
     p = PAZAR[pid]
     st.title(f"{p['ikon']} {p['ad']} Siparişlerim")
-    if pid not in ("trendyol", "n11", "hb", "trendruum"):
+    if pid not in SIPARIS_PAZARLARI:
         st.info(f"{p['ad']} için sipariş çekme henüz desteklenmiyor.")
         return
     bugun = simdi_tr().date()
@@ -8119,6 +8332,10 @@ def pazar_siparis(pid):
     if liste is None:
         st.info("Tarih aralığını seçip 'Siparişleri Çek' düğmesine tıklayın.")
         return
+    if pid in ("ptt", "idefix", "pazarama") and SIPARIS_TANI.get(pid):
+        with st.expander("🔎 Çekme ayrıntısı (sipariş görünmüyorsa buraya bakın)", expanded=not liste):
+            st.caption("Bu pazarın sipariş API'sinin ayrıntısına erişemediğim için birkaç biçim denenir; sonuçlar burada. Sipariş çıkmıyorsa bu bölümün ekran görüntüsünü gönderin.")
+            st.json(SIPARIS_TANI.get(pid))
     if pid == "hb" and SIPARIS_TANI:
         if not liste:
             st.warning("Hepsiburada bu çekimde hiç sipariş döndürmedi. Aşağıdaki ayrıntı nedenini gösterir; siparişleriniz 'teslim edildi' ya da 'iptal' ise bu servislerde görünmeyebilir.")
@@ -8673,34 +8890,45 @@ def tedarikci_stok_dagilimi(esik):
                          f"Stok >{max(esik, 1)}": g.apply(lambda x: int((x > max(esik, 1)).sum()))})
 
 
+_OZET_ONB = {"imza": None, "esik": None, "tablo": None}
+
+
 def pazar_ozet_tablosu(df):
     """Her pazar için panel kayıtlarına göre: gönderilen / tükenen / stokta / az kalan / gönderilmeyi bekleyen."""
     st.markdown("### 📦 Pazar Yeri Ürün Özeti")
     st.caption("Bu rakamlar panelin KENDİ kayıtlarıdır (başarıyla iletilen ürünler); pazar yerinin canlı sayısı değildir. "
-               "Onay/ret bekleyenler pazar yeri panelinde farklı görünebilir.")
-    try:
-        with closing(baglan()) as c:
-            tum = pd.read_sql("SELECT pazar, barkod FROM pazar_durum WHERE durum = 'ok'", c)
-    except Exception:
-        tum = pd.DataFrame(columns=["pazar", "barkod"])
-    satirlar = []
+               "Onay/ret bekleyenler pazar yerinde farklı görünebilir.")
     esik = _i(ayarlar.get("kritik_esik")) or 3
-    stok = {}
-    if df is not None and not df.empty:
-        stok = dict(zip(df["barkod"].astype(str), df["stok"].astype(float)))
-    for pid_, p_ in PAZAR.items():
-        g = set(tum.loc[tum["pazar"] == pid_, "barkod"].astype(str))
-        if not g:
-            continue
-        st_ = [stok.get(b) for b in g]
-        tukenen = sum(1 for x in st_ if x is not None and x <= 0)
-        az = sum(1 for x in st_ if x is not None and 0 < x <= esik)
-        yok = sum(1 for x in st_ if x is None)
-        satirlar.append({"Pazar yeri": f'{p_["ikon"]} {p_["ad"]}', "Gönderilen": len(g), "Stokta": len(g) - tukenen - yok,
-                         "Tükenen (stok 0)": tukenen, f"Az kalan (≤{esik})": az, "Sistemde yok": yok,
-                         "Gönderilmeyi bekleyen": max(0, int((df["stok"] > 0).sum()) - (len(g) - tukenen - yok)) if df is not None and not df.empty else 0})
-    if satirlar:
-        st.dataframe(pd.DataFrame(satirlar), use_container_width=True, hide_index=True)
+    imza = _urun_imzasi()
+    if imza is not None and _OZET_ONB["imza"] == imza and _OZET_ONB["esik"] == esik and _OZET_ONB["tablo"] is not None:
+        tablo = _OZET_ONB["tablo"]
+    else:
+        try:
+            with closing(baglan()) as c:
+                tum = pd.read_sql("SELECT pazar, barkod FROM pazar_durum WHERE durum = 'ok'", c)
+        except Exception:
+            tum = pd.DataFrame(columns=["pazar", "barkod"])
+        stok_s = pd.Series(dtype=float)
+        stoklu_toplam = 0
+        if df is not None and not df.empty:
+            stok_s = df.assign(_b=df["barkod"].astype(str)).drop_duplicates("_b").set_index("_b")["stok"].astype(float)
+            stoklu_toplam = int((df["stok"] > 0).sum())
+        satirlar = []
+        for pid_, p_ in PAZAR.items():
+            g = pd.Index(tum.loc[tum["pazar"] == pid_, "barkod"].astype(str).unique())
+            if len(g) == 0:
+                continue
+            st_ = stok_s.reindex(g)  # sistemde olmayanlar NaN
+            yok = int(st_.isna().sum())
+            tukenen = int((st_ <= 0).sum())
+            az = int(((st_ > 0) & (st_ <= esik)).sum())
+            satirlar.append({"Pazar yeri": f'{p_["ikon"]} {p_["ad"]}', "Gönderilen": len(g), "Stokta": len(g) - tukenen - yok,
+                             "Tükenen (stok 0)": tukenen, f"Az kalan (≤{esik})": az, "Sistemde yok": yok,
+                             "Gönderilmeyi bekleyen": max(0, stoklu_toplam - (len(g) - tukenen - yok))})
+        tablo = pd.DataFrame(satirlar)
+        _OZET_ONB["imza"], _OZET_ONB["esik"], _OZET_ONB["tablo"] = imza, esik, tablo
+    if len(tablo):
+        st.dataframe(tablo, use_container_width=True, hide_index=True)
     else:
         st.info("Henüz hiçbir pazar yerine gönderim kaydı yok.")
 
@@ -8739,6 +8967,7 @@ def anasayfa():
                     st.rerun()
     pazar_ozet_tablosu(df)
     st.caption("Not: 'Anahtarlar tanımlı' yalnızca bilgilerin girildiğini gösterir; gerçek doğrulama için Genel Ayarlar'daki Bağlantı Testi'ni kullanın.")
+    sip_yenile_bekle()
 
 
 def main():
