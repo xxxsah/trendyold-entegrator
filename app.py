@@ -5179,7 +5179,7 @@ def siparis_normalle_genel(pid, p):
 def _sip_istek(ad, yontem, url, **kw):
     """Tek adres denemesi: (liste ya da None, kayıt). Ham sonucu SIPARIS_TANI['<ad>'] altına ekler."""
     try:
-        r = http(yontem, url, tries=1, timeout=40, **kw)
+        r = http(yontem, url, tries=1, timeout=15, **kw)
         try:
             j = r.json()
         except Exception:
@@ -8239,13 +8239,26 @@ _SIP_KILIT = threading.Lock()
 
 
 def _sip_arka_plan_cek(pid):
-    try:
-        d_ = {"liste": siparis_cek(ayarlar, pid, 72), "hata": None, "t": time.time()}
-    except Exception as e:
-        d_ = {"liste": [], "hata": str(e)[:200], "t": time.time()}
-    _SIP_ORTAK[pid] = d_
-    with _SIP_KILIT:
-        _SIP_YOLDA.pop(pid, None)
+    """Çekimi ayrı bir iş parçacığında yapar ve EN FAZLA 60 sn bekler: yanıt gelmezse kutuya zaman aşımı hatası yazılır
+    (iş parçacığı sürerse, bitince gerçek veri bunun üstüne yazılır)."""
+    sonuc = {}
+
+    def is_():
+        try:
+            sonuc["d"] = {"liste": siparis_cek(ayarlar, pid, 72), "hata": None, "t": time.time()}
+        except Exception as e:
+            sonuc["d"] = {"liste": [], "hata": str(e)[:200], "t": time.time()}
+        _SIP_ORTAK[pid] = sonuc["d"]  # geç de olsa gerçek sonuç yazılır
+        with _SIP_KILIT:
+            _SIP_YOLDA.pop(pid, None)
+
+    th = threading.Thread(target=is_, daemon=True)
+    th.start()
+    th.join(60)
+    if th.is_alive():
+        _SIP_ORTAK[pid] = {"liste": [], "hata": "Zaman aşımı: pazar yeri 60 sn içinde yanıt vermedi (arka planda denemeye devam ediyor; 'Yenile'ye basın).", "t": time.time()}
+        with _SIP_KILIT:
+            _SIP_YOLDA.pop(pid, None)
 
 
 def ana_siparisleri_yukle(zorla=False):
@@ -8361,7 +8374,7 @@ def sip_yenile_bekle():
     """Arka planda sipariş çekimi sürerken sayfayı 2 sn'de bir yeniler (en fazla ~160 sn); bitince ya da başka sayfaya geçilince durur."""
     if _SIP_YOLDA and st.session_state.get("sayfa") == "Anasayfa":
         n = st.session_state.get("_sip_bekle", 0)
-        if n < 80:
+        if n < 150:
             st.session_state["_sip_bekle"] = n + 1
             time.sleep(2)
             st.rerun()
@@ -9063,6 +9076,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v3")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
