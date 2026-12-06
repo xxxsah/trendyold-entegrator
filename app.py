@@ -6506,6 +6506,11 @@ def kategori_tek_tus(pid):
     idx = {str(d["ID"]): j for j, d in enumerate(dug)}
     d_ = urunleri_oku()
     ozet = {"silinen_k": 0, "silinen_u": 0, "yeni_k": 0, "yeni_u": 0, "bulunamayan": 0, "toplam_kategorisiz": 0}
+    _agac_tam = True  # PTT ağacı dal dal taranır; eksik ağaçla 'ağaçta yok' diye eşleşme SİLİNMEZ
+    if pid == "ptt":
+        _dur = st.session_state.get("ptt_tarama_durum") or {}
+        _agac_tam = bool(_dur.get("tamam"))
+        ozet["agac_tam"], ozet["agac_yaprak"], ozet["agac_kalan"] = _agac_tam, len(dug), len(_dur.get("kuyruk") or [])
     if d_.empty:
         return ozet
     ana = d_["kategori"].fillna("").astype(str).map(lambda k: k.split(">>>")[0].strip())
@@ -6517,7 +6522,7 @@ def kategori_tek_tus(pid):
     for ted, cid in list(esl.items()):
         j = idx.get(str(cid))
         if j is None:  # pazarın güncel ağacında (satışa açık uç kategoriler) artık yok → eski/geçersiz ID, sil
-            if len(dug) > 100:
+            if len(dug) > 100 and _agac_tam:
                 esl.pop(ted)
                 ozet["silinen_k"] += 1
             continue
@@ -6540,7 +6545,7 @@ def kategori_tek_tus(pid):
         for b_, cid in list(ukh.items()):
             j = idx.get(str(cid))
             if j is None:
-                if len(dug) > 100:  # güncel ağaçta olmayan ID: geçersiz
+                if len(dug) > 100 and _agac_tam:  # güncel ağaçta olmayan ID: geçersiz
                     ukh.pop(b_)
                     ozet["silinen_u"] += 1
                 continue
@@ -6749,6 +6754,10 @@ def kategori_esleme_editoru(pid):
     if sonuc_:
         st.success(f"✅ {ad_}: {sonuc_['silinen_k'] + sonuc_['silinen_u']:,} şüpheli eşleşme silindi · {sonuc_['yeni_k']} kategori + {sonuc_['yeni_u']:,} ürün yeni eşleşti · "
                    f"kategorisi bulunamayan {sonuc_['bulunamayan']:,} ürün gönderilmeyecek · güvenlik kapısı {sonuc_.get('elenen', 0):,} ürünü daha ELEDİ (yanlış kategori riski).")
+        if sonuc_.get("agac_tam") is False:
+            st.warning(f"⚠️ PTT kategori ağacı henüz TAM taranmadı: şu ana kadar {sonuc_.get('agac_yaprak', 0):,} uç kategori bulundu, {sonuc_.get('agac_kalan', 0):,} dal sırada. "
+                       "Bu yüzden çok ürünün kategorisi 'bulunamadı' görünüyor. 🪄 TEK TUŞ'a tekrar tekrar basın (her basışta tarama kaldığı yerden devam eder, "
+                       "'sırada' sayısı 0 olunca ağaç tamamdır) ve sonra sonucu değerlendirin.")
         _gn = st.session_state.get(f"gonderilemeyen_{pid}")
         if sonuc_.get("stoklu") is not None:
             _gt = sum(x["Gönderilemeyen ürün"] for x in (_gn or []))
@@ -9368,7 +9377,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v15")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v16")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
