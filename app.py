@@ -7027,6 +7027,9 @@ def tedarikci_sayfasi():
         ayarlar.update({"oto_senkron": oto, "senkron_dk": int(dk), "stok_ust_sinir": int(ust), "stok_guvenlik_payi": int(pay), "pazar_stok_tavani": int(tavan)})
         ayar_yaz(ayarlar)
 
+    st.caption("ℹ️ 'Tümünü Şimdi Senkronla' yalnızca TEDARİKÇİ verisini (XML → panel veritabanı) yeniler, pazar yerlerine göndermez. "
+               "Pazara göndermek için ilgili pazarın İşlemler sayfasında '🔢 Tüm Stok/Fiyatları Güncelle'ye basın. Otomatik turda pazarlara gönderim, o pazarın "
+               "'her senkronizasyondan sonra otomatik güncelle' düğmesi açıksa yapılır.")
     b1_, b2_ = st.columns(2)
     if b1_.button("🔄 Tümünü Şimdi Senkronla", type="primary"):
         with st.spinner("Güncelleniyor..."):
@@ -9365,7 +9368,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v14")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v15")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
