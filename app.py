@@ -3343,7 +3343,7 @@ MODA_KELIMELERI = {"moda", "giyim", "kadin", "erkek", "cocuk", "bebek", "ic", "a
 
 
 def _ptt_durum_dosyasi():
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "ptt_tarama_v2.json")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "ptt_tarama_v3.json")
 
 
 def ptt_tarama(ayar, oncelik=None, sure=150):
@@ -3360,9 +3360,17 @@ def ptt_tarama(ayar, oncelik=None, sure=150):
             durum = None
     if durum is None:
         durum = {"yaprak": [], "kuyruk": [], "gorulen": [], "tamam": False, "basladi": False}
+    durum.setdefault("hata_say", {})
+    durum.setdefault("vazgecilen", [])
     if not durum["tamam"]:
         if not durum["basladi"]:
-            kod, j, _ham = ptt_kategori_getir(ayar, "main")
+            for _dn in range(4):  # hız sınırı/geçici hata: birkaç kez dene
+                kod, j, _ham = ptt_kategori_getir(ayar, "main")
+                if kod == 200 and j is not None:
+                    break
+                if kod in (400, 401, 403):
+                    break
+                _t.sleep(2 * (_dn + 1))
             if kod != 200 or j is None:
                 raise RuntimeError(f"PTT ana kategori listesi alınamadı (HTTP {kod}). API bilgilerini kontrol edin.")
             durum["kuyruk"] = [[x["ID"], x["Kategori"]] for x in ptt_kategori_duzlestir(j) if str(x["ID"]).isdigit()]
@@ -3372,23 +3380,40 @@ def ptt_tarama(ayar, oncelik=None, sure=150):
         bitis = _t.time() + sure
 
         def ac(oge):
+            """(oge, alt_listesi|None, kalici_hata). Geçici hata (429/5xx/zaman aşımı) tekrar denenir; yine olmazsa sıraya geri konur, DÜŞMEZ."""
             cid, yol = oge
-            try:
-                kod_, j_, _h = ptt_kategori_getir(ayar, cid)
-            except Exception:
-                return oge, None
-            if kod_ != 200 or j_ is None:
-                return oge, None
-            return oge, [x for x in ptt_kategori_duzlestir(j_) if x["ID"] != str(cid)]
+            for deneme in range(3):
+                try:
+                    kod_, j_, _h = ptt_kategori_getir(ayar, cid)
+                except Exception:
+                    kod_, j_ = None, None
+                if kod_ == 200 and j_ is not None:
+                    return oge, [x for x in ptt_kategori_duzlestir(j_) if x["ID"] != str(cid)], False
+                if kod_ in (400, 401, 403, 404):
+                    return oge, None, True
+                _t.sleep(1.5 * (deneme + 1))
+            return oge, None, False
 
         while durum["kuyruk"] and _t.time() < bitis:
             durum["kuyruk"].sort(key=lambda o: -len(_kat_kelimeler(o[1]) & oncelik))
             parti, durum["kuyruk"] = durum["kuyruk"][:48], durum["kuyruk"][48:]
             parti = [o for o in parti if o[0] not in gorulen]
             gorulen.update(o[0] for o in parti)
-            with cf.ThreadPoolExecutor(max_workers=12) as ex:
-                for oge, alt in ex.map(ac, parti):
+            _gecici = 0
+            with cf.ThreadPoolExecutor(max_workers=5) as ex:
+                for oge, alt, kalici in ex.map(ac, parti):
                     if alt is None:
+                        if kalici:
+                            durum["vazgecilen"].append(str(oge[0]))
+                        else:
+                            _gecici += 1
+                            gorulen.discard(oge[0])
+                            _k = str(oge[0])
+                            durum["hata_say"][_k] = durum["hata_say"].get(_k, 0) + 1
+                            if durum["hata_say"][_k] < 6:
+                                durum["kuyruk"].append(oge)
+                            else:
+                                durum["vazgecilen"].append(_k)
                         continue
                     if not alt:
                         durum["yaprak"].append({"ID": str(oge[0]), "Kategori": oge[1]})
@@ -3396,6 +3421,8 @@ def ptt_tarama(ayar, oncelik=None, sure=150):
                     for x in alt:
                         if str(x["ID"]).isdigit() and x["ID"] not in gorulen:
                             durum["kuyruk"].append([x["ID"], oge[1] + " > " + x["Kategori"].split(" > ")[-1]])
+            if _gecici and _gecici * 2 > max(len(parti), 1):
+                _t.sleep(4)  # PTT hız sınırına takıldık: biraz bekle
         durum["gorulen"] = list(gorulen)
         durum["tamam"] = not durum["kuyruk"]
         try:
@@ -3408,6 +3435,16 @@ def ptt_tarama(ayar, oncelik=None, sure=150):
            for k in durum["yaprak"]]
     st.session_state["ptt_oto_agac"] = out
     return out, bool(durum["tamam"]), len(durum["kuyruk"])
+
+
+def ptt_tarama_sifirla():
+    """PTT kategori taramasını baştan başlatır (kayıtlı durum dosyasını ve oturum önbelleğini siler)."""
+    try:
+        os.remove(_ptt_durum_dosyasi())
+    except Exception:
+        pass
+    for k in ("ptt_tarama_durum", "ptt_oto_agac", "kk_dugum_ptt"):
+        st.session_state.pop(k, None)
 
 
 def ptt_oto_dugumler(ayar):
@@ -6340,7 +6377,10 @@ def urun_baslik_esleme(pid, pa):
         if _t:
             st.caption(f"ℹ️ Pazar yerinden okunan uç kategori sayısı: **{_t[0]:,}** · örnekler: " + " | ".join(_t[1]))
             if _t[0] < 50:
-                st.error("Pazar yerinden çok az uç kategori okunabildi; kategori ağacı yanlış okunuyor olabilir. Bu ekranın görüntüsünü gönderin.")
+                st.error("Pazar yerinden çok az uç kategori okunabildi; kategori ağacı eksik taranmış. Aşağıdaki düğmeyle taramayı baştan başlatıp 🪄 TEK TUŞ'a birkaç kez basın.")
+                if pid == "ptt" and gen(st.button, "🔄 PTT kategori taramasını BAŞTAN başlat", key="ptt_tarama_sifirla_b"):
+                    ptt_tarama_sifirla()
+                    st.success("Tarama sıfırlandı. Şimdi 🪄 TEK TUŞ'a basın.")
         st.write(f"Kategorisiz **{toplam:,}** üründen **{len(sonuc):,}** tanesi için kategori bulundu; **{toplam - len(sonuc):,}** ürün için bulunamadı.")
         _yok = st.session_state.get(f"ub_yok_{pid}")
         if _yok:
@@ -6509,7 +6549,7 @@ def kategori_tek_tus(pid):
     _agac_tam = True  # PTT ağacı dal dal taranır; eksik ağaçla 'ağaçta yok' diye eşleşme SİLİNMEZ
     if pid == "ptt":
         _dur = st.session_state.get("ptt_tarama_durum") or {}
-        _agac_tam = bool(_dur.get("tamam"))
+        _agac_tam = bool(_dur.get("tamam")) and len(dug) >= 200
         ozet["agac_tam"], ozet["agac_yaprak"], ozet["agac_kalan"] = _agac_tam, len(dug), len(_dur.get("kuyruk") or [])
     if d_.empty:
         return ozet
@@ -6757,7 +6797,10 @@ def kategori_esleme_editoru(pid):
         if sonuc_.get("agac_tam") is False:
             st.warning(f"⚠️ PTT kategori ağacı henüz TAM taranmadı: şu ana kadar {sonuc_.get('agac_yaprak', 0):,} uç kategori bulundu, {sonuc_.get('agac_kalan', 0):,} dal sırada. "
                        "Bu yüzden çok ürünün kategorisi 'bulunamadı' görünüyor. 🪄 TEK TUŞ'a tekrar tekrar basın (her basışta tarama kaldığı yerden devam eder, "
-                       "'sırada' sayısı 0 olunca ağaç tamamdır) ve sonra sonucu değerlendirin.")
+                       "'sırada' sayısı 0 olunca ağaç tamamdır; ağaç tamam görünüp uç kategori sayısı çok azsa aşağıdaki sıfırlama düğmesini kullanın) ve sonra sonucu değerlendirin.")
+            if gen(st.button, "🔄 PTT kategori taramasını BAŞTAN başlat", key=f"ptt_tarama_sifirla_{pid}"):
+                ptt_tarama_sifirla()
+                st.success("Tarama sıfırlandı. Şimdi 🪄 TEK TUŞ'a basın; birkaç kez basmanız gerekebilir.")
         _gn = st.session_state.get(f"gonderilemeyen_{pid}")
         if sonuc_.get("stoklu") is not None:
             _gt = sum(x["Gönderilemeyen ürün"] for x in (_gn or []))
@@ -9377,7 +9420,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v16")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v17")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
