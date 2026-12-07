@@ -6239,6 +6239,18 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 _top = [d for x, d in _ad if x == _mx]
                 if len({str(d["yol"]).rsplit(">", 1)[0] for d in _top}) == 1:
                     en = sorted(_top, key=lambda d: ("bijuteri" not in _kat_ad_norm(d["yol"]), len(d["yol"])))[0]
+        if en is not None and en_tip and aday0:  # eşit güçte adaylar arasında değerli maden/bebek/çocuk dalları (Altın/Gümüş/Mücevher…) başlıkta yazmıyorsa ele
+            _mx0 = max(x for x, _ in aday0)
+            _top0 = [y for p, y in aday0 if p == _mx0]
+            if len(_top0) > 1:
+                _ozel = {"altin", "gumus", "pirlanta", "elmas", "mucevher", "degerli", "bebek", "cocuk", "pul", "ithal"}
+                _tt = [y for y in _top0 if not ((set(re.findall(r"[a-z0-9]+", _kat_ad_norm(y))) & _ozel) - _kel)]
+                if len(_tt) == 1:
+                    _dn = next((d for d in dugumler if d["yol"] == _tt[0]), None)
+                    _jn = idx_.get(id(_dn)) if _dn is not None else None
+                    if _dn is not None and _jn is not None and urun_kat_uygun_mu(_dn, _on[_jn], T, ad):
+                        en = _dn
+                        aday0 = [(_mx0, _tt[0])]
         if en is not None and en_tip:  # birden çok eşit güçte farklı 'tip' adayı varsa tahmin yürütme, gönderme
             _p0 = [p for p, _ in aday0 if p == max(x for x, _ in aday0)]
             _ust = {y.rsplit(">", 1)[0] for p, y in aday0 if p == max(x for x, _ in aday0)}
@@ -9445,7 +9457,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v21")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v22")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
