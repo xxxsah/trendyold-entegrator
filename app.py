@@ -3713,6 +3713,7 @@ def trendruum_kategori_sema(ayar, cid):
 def kat_belirtec(t):
     """Turkce-guvenli, ekleri kabaca kirpilmis kelime kumesi (ilk 5 harf)."""
     m = tr_norm(t).translate(str.maketrans("çğöşü", "cgosu"))
+    m = re.sub(r"\bt\s*[-/]?\s*shirt", "tshirt", m)
     for _e, _y in (("t-shirt", "tshirt"), ("t shirt", "tshirt"), ("tisort", "tshirt"), ("sweat shirt", "sweatshirt"), ("kapsonlu", "kapuson"), ("kapüşonlu", "kapuson")):
         m = m.replace(_e, _y)  # eş anlamlı yazımlar aynı kök olsun (Tişört = T-Shirt)
     dur = {"ve", "ile", "icin", "diger"}
@@ -6114,8 +6115,25 @@ def _tam_kelime_var(yol, kelimeler):
     return True
 
 
+GUCLU_TIP_KOKLERI = {"corap", "kulak", "kupe", "bilek", "bilez", "kolye", "parfu", "gozlu", "saat", "ayakk", "canta", "pantl", "panto", "mont", "kazak", "elbis",
+                     "gecel", "sutye", "tshir", "sweat", "yuzuk", "sapka", "eldiv", "kemer", "kulot", "pijam", "etek", "gomle", "ceket", "sort", "terli", "bot", "sandal"}
+
+
+def tip_celiskisi(d, baslik):
+    """KESİN KURAL: başlıkta güçlü bir ürün tipi (çorap, kulaklık, küpe…) varsa, kategori yolunda da güçlü tip varsa ve hiçbiri ortak değilse
+    kategori YANLIŞTIR. (Tedarikçi kategorisi 'Parfüm/Bileklik' diye hatalı yazılmış bir ÇORAP, Parfüm'e gidemez.)"""
+    try:
+        bw = {w[:5] for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(str(baslik).split("|")[0])) if len(w) >= 3} & GUCLU_TIP_KOKLERI
+        yw = {w[:5] for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]))) if len(w) >= 3} & GUCLU_TIP_KOKLERI
+    except Exception:
+        return False
+    return bool(bw and yw and not (bw & yw))
+
+
 def urun_kat_uygun_mu(d, on_j, T, baslik):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
+    if tip_celiskisi(d, baslik):
+        return False
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
     if not d["son"] <= T:
         return ust_tip_uygun(d, T, _kel)  # 'Bijuteri Küpe' gibi genel alt kategori: adı başlıkta geçmez ama üst düğüm ('Küpe') geçer
@@ -7663,8 +7681,8 @@ GENEL_UST_KELIME = {"giyim", "akses", "urunl", "genel", "kate"}  # her yerde ge�
 
 def _kat_ad_norm(t):
     m = tr_norm(html.unescape(str(t or ""))).translate(str.maketrans("çğöşü", "cgosu")).strip()
-    for _e in ("t-shirt", "t shirt", "tisort"):  # Tişört = T-Shirt (tam kelime kontrolleri için tek yazım)
-        m = m.replace(_e, "tshirt")
+    m = re.sub(r"\bt\s*[-/]?\s*shirt", "tshirt", m)  # 'T-Shirt', 'T shirt', 'T/ shirt'
+    m = m.replace("tisort", "tshirt")  # Tişört = T-Shirt (tam kelime kontrolleri için tek yazım)
     return m.replace("sweat shirt", "sweatshirt")
 
 
@@ -9460,7 +9478,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v23")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v25")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
