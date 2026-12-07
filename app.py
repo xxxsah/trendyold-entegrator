@@ -3724,6 +3724,8 @@ def kat_belirtec(t):
     m = re.sub(r"\b(?:parfumlu|kokulu|bilekli)\b", " ", m)  # 'Parfümlü/Bilekli' sıfatları ürün tipi değildir
     if re.search(r"\bcorap", m) and not re.search(r"soket|kulotlu|tayt|\bdiz|konc|termal", m):
         m += " soket"  # türü belirtilmemiş çorap = soket çorap (PTT'de genel 'Kadın Çorap' yaprağı yok); iki taraf da aynı dönüşümden geçer
+    if re.search(r"\bcorap", m) and not re.search(r"spor|futbol|basket|tenis|kosu|kaydirmaz|fitness|yoga|outdoor|trekking|klasik", m):
+        m += " klasik"  # PTT erkek çorabı yalnızca 'Klasik' ve 'Spor' yapraklarından oluşur; spor belirtilmemişse klasik
     m = re.sub(r"\bsarj alet(?:i|leri|ler)?\b", "sarj cihazi", m)  # PTT/pazarlar: 'Şarj Cihazları'
     m = re.sub(r"\b(?:bilezik kelepce|kelepce bilezik)\b", "bilezik", m)  # tek ürün tipi
     m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
@@ -6140,6 +6142,9 @@ def urun_kat_uygun_mu(d, on_j, T, baslik):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
     if tip_celiskisi(d, baslik):
         return False
+    _kc0, _pc0 = _cinsiyet_kumesi(d.get("tum") or set()), _cinsiyet_kumesi(T)
+    if _kc0 and _pc0 and not (_kc0 & _pc0):
+        return False  # kategori yolu cinsiyetli ('Kadın > …') ve ürün başka cinsiyette ('Erkek …') → yanlış kategori
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
     if not d["son"] <= T:
         return ust_tip_uygun(d, T, _kel)  # 'Bijuteri Küpe' gibi genel alt kategori: adı başlıkta geçmez ama üst düğüm ('Küpe') geçer
@@ -6242,13 +6247,15 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 aday0.append((puan0, d["yol"]))
             _aday_tum.append((puan, d, tip, _pos(d)))
         if _aday_tum:  # ürün tipi (baş isim) başlıkta en SONDAKİ kategori adıdır; daha öndeki ('Babet', 'Sneaker') sıfat sayılır
-            _mp = max(x[3] for x in _aday_tum)
-            for puan, d, tip, _ps in sorted(_aday_tum, key=lambda x: -x[0]):
-                if _ps == _mp:
-                    _ji = idx_.get(id(d))
-                    if _ji is not None and not urun_kat_uygun_mu(d, _on[_ji], T, ad):
-                        continue  # gönderim kapısının reddedeceği adayı seçme (ör. 'Gecelik' → Müzik > Fantazi)
-                    en, en_puan, en_tip = d, puan, tip
+            for _mp in sorted({x[3] for x in _aday_tum}, reverse=True):  # önce baş isim (başlıkta en sondaki), geçen yoksa bir öncekine in
+                for puan, d, tip, _ps in sorted(_aday_tum, key=lambda x: -x[0]):
+                    if _ps == _mp:
+                        _ji = idx_.get(id(d))
+                        if _ji is not None and not urun_kat_uygun_mu(d, _on[_ji], T, ad):
+                            continue  # gönderim kapısının reddedeceği adayı seçme (ör. 'Gecelik' → Müzik > Fantazi)
+                        en, en_puan, en_tip = d, puan, tip
+                        break
+                if en is not None:
                     break
         if en is None:  # ara-düğüm kuralı: 'Küpe' başlıkta var, malzeme yok → 'Bijuteri Küpe' gibi genel alt kategori
             _ad, _a0 = [], -1
@@ -9489,7 +9496,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v28")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v29")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
