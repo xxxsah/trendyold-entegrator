@@ -3719,6 +3719,8 @@ def kat_belirtec(t):
     # Çorap türü sıfatları (Babet/Patik/Görünmez/Kısa/Bilek/Sneaker çorap) pazarlarda ayrı kategori değildir → Soket Çorap.
     # Böylece 'Babet' kelimesi Kadın Ayakkabı > Babet'e kaçmaz.
     m = re.sub(r"\b(?:(?:babet|patik|gorunmez|kisa|bilek|sneaker|sneakers)\s+)+corap", "soket corap", m)
+    m = re.sub(r"\bsarj alet(?:i|leri|ler)?\b", "sarj cihazi", m)  # PTT/pazarlar: 'Şarj Cihazları'
+    m = re.sub(r"\b(?:bilezik kelepce|kelepce bilezik)\b", "bilezik", m)  # tek ürün tipi
     m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
 
     def _kok(w):  # çoğul/iyelik eki: piller = pil, uçları = uç
@@ -6107,7 +6109,7 @@ def _tam_kelime_var(yol, kelimeler):
         w = re.sub(r"[^a-z0-9]", "", w)
         if len(w) < 2 or w in ("ve", "ile", "icin", "diger"):
             continue
-        if not any(tw == w or (tw.startswith(w) and len(tw) - len(w) <= 2) or (w.startswith(tw) and len(w) - len(tw) <= 2 and len(tw) >= 4) for tw in kelimeler):
+        if not any(tw == w or (tw.startswith(w) and len(tw) - len(w) <= 2) or (w.startswith(tw) and len(w) - len(tw) <= 2 and len(tw) >= 4) or (len(tw) >= 4 and w.startswith(tw) and w[len(tw):] in ("lar", "ler", "lari", "leri")) for tw in kelimeler):
             return False
     return True
 
@@ -9443,7 +9445,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v20")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v21")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
