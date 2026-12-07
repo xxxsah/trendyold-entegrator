@@ -7888,6 +7888,12 @@ def toplu_urun_paneli(pid):
         if aranan.strip():
             q = tr_norm(aranan.strip())
             eslesen = df[df["urun_adi"].map(tr_norm).str.contains(q, regex=False) | df["barkod"].astype(str).map(tr_norm).str.contains(q, regex=False)]
+            if eslesen.empty and q.isdigit():  # pazardaki barkod (869…) panel kodundan (CX-…/HS…) üretilir; onunla da ara
+                try:
+                    _ub = df["barkod"].astype(str).map(lambda k: str(sabit_barkod(k, True) or ""))
+                    eslesen = df[_ub.str.contains(q, regex=False)]
+                except Exception:
+                    pass
             if eslesen.empty:
                 st.warning("Aramaya uyan ürün yok (stokta olmayanlar ve kara listedekiler listede olmaz).")
                 return
@@ -9437,7 +9443,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v19")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v20")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
