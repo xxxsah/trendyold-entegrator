@@ -3726,6 +3726,7 @@ def kat_belirtec(t):
         m += " soket"  # türü belirtilmemiş çorap = soket çorap (PTT'de genel 'Kadın Çorap' yaprağı yok); iki taraf da aynı dönüşümden geçer
     if re.search(r"\bcorap", m) and not re.search(r"spor|futbol|basket|tenis|kosu|kaydirmaz|fitness|yoga|outdoor|trekking|klasik", m):
         m += " klasik"  # PTT erkek çorabı yalnızca 'Klasik' ve 'Spor' yapraklarından oluşur; spor belirtilmemişse klasik
+    m = re.sub(r"\bkablosuz\b", "wireless", m)  # 5 harfli kök 'kablo' = 'kablosuz' çakışmasını önler (Şarj Kablosu ≠ Kablosuz Şarj)
     m = re.sub(r"\bsarj alet(?:i|leri|ler)?\b", "sarj cihazi", m)  # PTT/pazarlar: 'Şarj Cihazları'
     m = re.sub(r"\b(?:bilezik kelepce|kelepce bilezik)\b", "bilezik", m)  # tek ürün tipi
     m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
@@ -4666,7 +4667,7 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
     try:
         try:
             taze = ayar_oku()
-            for _k in ("fiyat_sistemi", "fiyat_sabit", "acil_durdur", "zarar_korumasi", "stok_sifir", "kara_liste", "pazar_ted_sifir", "pazar_ted_haric"):
+            for _k in ("fiyat_sistemi", "fiyat_sabit", "acil_durdur", "zarar_korumasi", "stok_sifir", "kara_liste", "pazar_ted_sifir", "pazar_ted_haric", "pazar_kat_sifir"):
                 if _k in taze:
                     ayar[_k] = taze[_k]
         except Exception:
@@ -4688,6 +4689,9 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
         _pts = list((ayar.get("pazar_ted_sifir") or {}).get(pid) or [])
         if _pts and "tedarikci" in df.columns:  # bu pazarda stoğu kapatılmış tedarikçiler (yalnızca bu pazara 0 gider)
             kara = kara | df["tedarikci"].astype(str).isin([str(x) for x in _pts])
+        _ks = {str(x) for x in ((ayar.get("pazar_kat_sifir") or {}).get(pid) or [])}
+        if _ks and "barkod" in df.columns:  # kategorisi yanlış/geçersiz bulunup temizlenen ürünler: otomatik senkron stoğu geri AÇMASIN
+            kara = kara | df["barkod"].astype(str).isin(_ks)
         if kara.any():  # kara listedeki ürünler pazarda satıştan kalksın (stok 0)
             df = df.copy()
             df.loc[kara, "stok"] = 0
@@ -6150,6 +6154,16 @@ def urun_kat_uygun_mu(d, on_j, T, baslik):
     if _kc0 and _pc0 and not (_kc0 & _pc0):
         return False  # kategori yolu cinsiyetli ('Kadın > …') ve ürün başka cinsiyette ('Erkek …') → yanlış kategori
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
+    try:
+        _sert = bool(ayarlar.get("kat_sert_mod", True))
+    except Exception:
+        _sert = True
+    if _sert:  # SIKI MOD: kategori adının tüm kelimeleri ÜRÜN BAŞLIĞINDA geçmeli. Tedarikçinin kategori alanı güvenilmez olabilir
+        # ('Mouse' → 'Tablet Aksesuarları', 'Şarj kablosu' → 'Kablosuz Şarj Cihazı'); kategori adı kendi kendini doğrulayamaz.
+        _Tt = kat_belirtec(baslik)
+        if not ((d["son"] - CINSIYET_KELIME) <= _Tt):
+            if not ust_tip_uygun(d, _Tt | _cinsiyet_kumesi(T), set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik)))):
+                return False
     if not d["son"] <= T:
         return ust_tip_uygun(d, T, _kel)  # 'Bijuteri Küpe' gibi genel alt kategori: adı başlıkta geçmez ama üst düğüm ('Küpe') geçer
     if baglam_uygun(on_j, T):
@@ -6726,6 +6740,82 @@ def kategori_tek_tus(pid):
     return ozet
 
 
+def yanlis_kategori_bul(ayar, pid):
+    """Pazara daha önce gönderilmiş (pazar_durum 'ok') ama şu an gönderim kapısından GEÇEMEYEN (kategori verilmeyen) ürünler."""
+    if pazar_agac(pid) is None:
+        raise RuntimeError("Pazar kategori ağacı alınamadı; güvenli karar verilemez. Biraz sonra tekrar deneyin.")
+    pa = pa_al(ayar, pid)
+    onek = str(pa_al(ayar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
+    with closing(baglan()) as c:
+        gonderilen = {str(r[0]) for r in c.execute("SELECT DISTINCT barkod FROM pazar_durum WHERE pazar = ? AND durum = 'ok'", (pid,))}
+    gonderilen = {(k[len(onek):] if (onek and k.startswith(onek)) else k) for k in gonderilen}
+    d_ = urunleri_oku()
+    d_ = d_[d_["barkod"].astype(str).isin(gonderilen)]
+    sat = []
+    for b_, ad_, kat_ in zip(d_["barkod"].astype(str), d_["urun_adi"].astype(str), d_["kategori"].fillna("").astype(str)):
+        if not str(kat_sec(pa, ayar, kat_, pid, b_) or "").strip():
+            sat.append({"Barkod": b_, "Ürün": ad_[:110], "Tedarikçi kategorisi": kat_[:60]})
+    return pd.DataFrame(sat, columns=["Barkod", "Ürün", "Tedarikçi kategorisi"])
+
+
+def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None):
+    """Verilen ürünlerin stoğunu pazar yerinde 0'lar ve kalıcı 'kategori temizliği' listesine ekler (otomatik senkron stoğu geri açmaz)."""
+    if pid not in GUNCELLEYICI or not pazar_bagli(ayar, pid):
+        raise RuntimeError("Pazar yeri bağlı değil.")
+    barkodlar = [str(b) for b in barkodlar]
+    if not barkodlar:
+        return 0, 0
+    df = pd.DataFrame({"barkod": barkodlar, "stok": 0, "satis_fiyati": 0.0})
+    ok, hata, loglar = GUNCELLEYICI[pid](ayar, df, ilerleme)
+    log_yaz(PAZAR_AD.get(pid, pid), "OK" if hata == 0 else "KISMİ", f"Kategori temizliği: {len(barkodlar)} ürünün stoğu 0'landı: {ok} gönderildi, {hata} hata.")
+    if ok > 0:
+        d = dict(ayar.get("pazar_kat_sifir") or {})
+        d[pid] = sorted(set(map(str, d.get(pid) or [])) | set(barkodlar))
+        ayar["pazar_kat_sifir"] = d
+        ayar_yaz(ayar)
+    return ok, hata
+
+
+def kategori_denetim(pid):
+    """GÖNDERİLECEK kategorilerin denetimi: stoklu her ürün için şu an gönderim kapısından geçen kategoriyi bulur, kategori tam yoluna göre gruplar.
+    Başlıkla kategori yolu arasında hiç ortak kelime yoksa 'şüpheli' diye işaretler. Dönüş: (tablo DataFrame, şüpheli ürün listesi DataFrame, gönderilemeyen sayısı)."""
+    pa = pa_al(ayarlar, pid)
+    ag = pazar_agac(pid)
+    if ag is None:
+        raise RuntimeError("Pazar kategori ağacı alınamadı.")
+    dug, on, idx = ag
+    d_ = urunleri_oku()
+    d_ = d_[pd.to_numeric(d_["stok"], errors="coerce").fillna(0) > 0]
+    gruplar, supheli, yok = {}, [], 0
+    for b_, ad_, kat_ in zip(d_["barkod"].astype(str), d_["urun_adi"].astype(str), d_["kategori"].fillna("").astype(str)):
+        cid = str(kat_sec(pa, ayarlar, kat_, pid, b_) or "").strip()
+        j = idx.get(cid) if cid else None
+        if j is None:
+            yok += 1
+            continue
+        yol = str(dug[j]["yol"])
+        T = kat_belirtec(ad_)
+        Y = kat_belirtec(" ".join(yol.split(">")[-3:])) - GENEL_UST_KELIME - CINSIYET_KELIME
+        sup = not (T & Y)
+        g = gruplar.setdefault(yol, {"Kategori (tam yol)": yol, "Ürün": 0, "Şüpheli": 0, "Örnek ürünler": []})
+        g["Ürün"] += 1
+        if sup:
+            g["Şüpheli"] += 1
+            if len(supheli) < 3000:
+                supheli.append({"Ürün": ad_[:110], "Barkod": b_, "Gideceği kategori": yol[-90:], "Tedarikçi kategorisi": kat_[:50]})
+        if len(g["Örnek ürünler"]) < 3:
+            g["Örnek ürünler"].append(ad_[:55])
+    satir = []
+    for g in gruplar.values():
+        g = dict(g)
+        g["Örnek ürünler"] = " | ".join(g["Örnek ürünler"])
+        satir.append(g)
+    tablo = pd.DataFrame(satir, columns=["Kategori (tam yol)", "Ürün", "Şüpheli", "Örnek ürünler"])
+    if len(tablo):
+        tablo = tablo.sort_values(["Şüpheli", "Ürün"], ascending=False)
+    return tablo, pd.DataFrame(supheli, columns=["Ürün", "Barkod", "Gideceği kategori", "Tedarikçi kategorisi"]), yok
+
+
 def kategori_tani(pid, barkod):
     """Bir ürünün bu pazara hangi kategoriyle, NEDEN gideceğini adım adım açıklar."""
     pa = pa_al(ayarlar, pid)
@@ -6919,6 +7009,61 @@ def kategori_esleme_editoru(pid):
                     st.write("• " + _l)
             except Exception as e:
                 st.error(f"Hata: {e}")
+    _sm = st.checkbox("🛡️ Sıkı mod (önerilen): kategori adı ürün BAŞLIĞINDA geçmiyorsa ürün o kategoriye gönderilmez", value=bool(ayarlar.get("kat_sert_mod", True)), key=f"sert_mod_{pid}",
+                      help="Tedarikçinin kategori alanı hatalı olabilir (ör. mouse 'Tablet Aksesuarları' yazar). Açıkken yalnızca başlıkla doğrulanan kategoriler gönderilir. Tüm pazarlar için geçerlidir.")
+    if _sm != bool(ayarlar.get("kat_sert_mod", True)):
+        ayarlar["kat_sert_mod"] = _sm
+        ayar_yaz(ayarlar)
+        st.rerun()
+    if st.toggle("🧾 Denetim: stoklu ürünler hangi kategorilere gidecek? (şüphelileri göster)", key=f"denetim_ac_{pid}") and pid in _KAT_YUKLEYICI:
+        st.caption("Stoku olan her ürün için şu an gönderilecek kategoriyi hesaplar (gönderim kapısından geçenler). Başlıkla kategori adı arasında ortak kelime yoksa 'şüpheli' sayılır. Hiçbir şey gönderilmez.")
+        if gen(st.button, "🧾 Denetimi çalıştır", key=f"denetim_btn_{pid}"):
+            try:
+                with st.spinner("Ürünler tek tek kontrol ediliyor…"):
+                    st.session_state[f"denetim_{pid}"] = kategori_denetim(pid)
+            except Exception as e:
+                st.error(f"Hata: {e}")
+        _dn = st.session_state.get(f"denetim_{pid}")
+        if _dn:
+            _tb, _sp, _yok = _dn
+            st.info(f"{int(_tb['Ürün'].sum()) if len(_tb) else 0:,} ürün bir kategoriye gidecek ({len(_tb):,} farklı kategori) · {_yok:,} ürün kategorisi bulunamadığı için gönderilmeyecek · {len(_sp):,} ürün şüpheli.")
+            if len(_sp):
+                st.markdown("**Şüpheli ürünler** (başlıkta kategori adıyla ortak kelime yok; yanlış olabilir):")
+                st.dataframe(_sp, use_container_width=True, hide_index=True, height=320)
+            st.markdown("**Kategoriye göre döküm** (şüpheli sayısı çok olan üstte):")
+            st.dataframe(_tb, use_container_width=True, hide_index=True, height=420)
+    if st.toggle("🧹 Temizlik: pazara gönderilmiş ama kategorisi artık geçersiz ürünler", key=f"temizlik_ac_{pid}") and pid in _KAT_YUKLEYICI:
+        st.caption("Bu pazara daha önce gönderilmiş ürünlerden, güncel kurallara göre kategorisi doğrulanamayanları bulur. Onaylarsanız bunların stoğu pazar yerinde 0 yapılır "
+                   "(satılmaz; silinmez). Otomatik senkron bunları yeniden açmaz. Doğru kategoriyle yeniden gönderip aşağıdan listeden çıkarabilirsiniz.")
+        _kl = [str(x) for x in ((ayarlar.get("pazar_kat_sifir") or {}).get(pid) or [])]
+        st.write(f"Temizlik listesinde şu an **{len(_kl):,}** ürün var (stoğu 0 tutuluyor).")
+        if gen(st.button, "🔎 Bul", key=f"temizlik_bul_{pid}"):
+            try:
+                with st.spinner("Gönderilmiş ürünler kontrol ediliyor…"):
+                    st.session_state[f"temizlik_{pid}"] = yanlis_kategori_bul(ayarlar, pid)
+            except Exception as e:
+                st.error(f"Hata: {e}")
+        _tz = st.session_state.get(f"temizlik_{pid}")
+        if _tz is not None:
+            _yeni = _tz[~_tz["Barkod"].isin(_kl)]
+            st.info(f"{len(_tz):,} gönderilmiş ürünün kategorisi doğrulanamadı ({len(_yeni):,} tanesi henüz temizlenmedi).")
+            if len(_yeni):
+                st.dataframe(_yeni.head(300), use_container_width=True, hide_index=True, height=300)
+                _n = int(st.number_input("Kaç ürünün stoğu 0'lansın? (önce küçük sayıyla deneyin)", 1, max(1, len(_yeni)), min(100, len(_yeni)), key=f"temizlik_n_{pid}"))
+                if st.checkbox("Evet, bu ürünlerin pazar yerindeki stoğunu 0'lamak istiyorum", key=f"temizlik_onay_{pid}") and gen(st.button, f"🧹 İlk {_n} ürünün stoğunu 0'la", key=f"temizlik_btn_{pid}"):
+                    try:
+                        _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _yeni["Barkod"].head(_n).tolist())
+                        st.success(f"{_ok} ürün gönderildi, {_ht} hata. Pazar yeri panelinde birkaç dakika sonra kontrol edin.")
+                        st.session_state.pop(f"temizlik_{pid}", None)
+                    except Exception as e:
+                        st.error(f"Hata: {e}")
+        if _kl:
+            if st.checkbox("Listedeki ürünleri DOĞRU kategoriyle yeniden gönderdim/oluşturdum; listeden çıkar", key=f"temizlik_cikar_onay_{pid}") and gen(st.button, f"↩️ {len(_kl):,} ürünü listeden çıkar", key=f"temizlik_cikar_{pid}"):
+                _d = dict(ayarlar.get("pazar_kat_sifir") or {})
+                _d[pid] = []
+                ayarlar["pazar_kat_sifir"] = _d
+                ayar_yaz(ayarlar)
+                st.success("Liste temizlendi. Bu ürünlerin stoğu bir sonraki senkronda normale döner.")
     if st.toggle("🧹 Baştan başla: bu pazarın TÜM kategori eşleşmelerini sil", key=f"sifirla_ac_{pid}"):
         st.warning("Tedarikçi-kategori eşleşmeleri, başlığa göre ürün eşleşmeleri ve güvenlik kapısı onayları silinir. Sonra 🪄 TEK TUŞ ile temiz kurallarla yeniden kurulur. Pazar yerindeki ilanlara dokunulmaz.")
         if st.checkbox("Evet, silmek istiyorum", key=f"sifirla_onay_{pid}") and gen(st.button, "🧹 Tüm kategori eşleşmelerini sil", key=f"sifirla_btn_{pid}"):
@@ -9500,7 +9645,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v30")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v33")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
