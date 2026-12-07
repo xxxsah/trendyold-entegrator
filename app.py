@@ -3716,6 +3716,9 @@ def kat_belirtec(t):
     for _e, _y in (("t-shirt", "tshirt"), ("t shirt", "tshirt"), ("tisort", "tshirt"), ("sweat shirt", "sweatshirt"), ("kapsonlu", "kapuson"), ("kapüşonlu", "kapuson")):
         m = m.replace(_e, _y)  # eş anlamlı yazımlar aynı kök olsun (Tişört = T-Shirt)
     dur = {"ve", "ile", "icin", "diger"}
+    # Çorap türü sıfatları (Babet/Patik/Görünmez/Kısa/Bilek/Sneaker çorap) pazarlarda ayrı kategori değildir → Soket Çorap.
+    # Böylece 'Babet' kelimesi Kadın Ayakkabı > Babet'e kaçmaz.
+    m = re.sub(r"\b(?:(?:babet|patik|gorunmez|kisa|bilek|sneaker|sneakers)\s+)+corap", "soket corap", m)
     m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
 
     def _kok(w):  # çoğul/iyelik eki: piller = pil, uçları = uç
@@ -9434,7 +9437,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v18")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v19")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
