@@ -3720,6 +3720,8 @@ def kat_belirtec(t):
     # Çorap türü sıfatları (Babet/Patik/Görünmez/Kısa/Bilek/Sneaker çorap) pazarlarda ayrı kategori değildir → Soket Çorap.
     # Böylece 'Babet' kelimesi Kadın Ayakkabı > Babet'e kaçmaz.
     m = re.sub(r"\b(?:(?:babet|patik|gorunmez|kisa|bilek|sneaker|sneakers)\s+)+corap", "soket corap", m)
+    if re.search(r"\bcorap", m) and not re.search(r"soket|kulotlu|tayt|\bdiz|konc|termal", m):
+        m += " soket"  # türü belirtilmemiş çorap = soket çorap (PTT'de genel 'Kadın Çorap' yaprağı yok); iki taraf da aynı dönüşümden geçer
     m = re.sub(r"\bsarj alet(?:i|leri|ler)?\b", "sarj cihazi", m)  # PTT/pazarlar: 'Şarj Cihazları'
     m = re.sub(r"\b(?:bilezik kelepce|kelepce bilezik)\b", "bilezik", m)  # tek ürün tipi
     m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
@@ -7633,7 +7635,10 @@ def kat_cinsiyet_haritasi():
 def urun_belirtec(ad, kat):
     """Ürünün başlık+kategori kelime kümesi. Başlıkta/kategoride cinsiyet yoksa ve o kategori için varsayılan cinsiyet tanımlıysa ona eklenir."""
     kat = str(kat or "")
-    T = kat_belirtec(ad) | kat_belirtec(kat.replace(">>>", " "))
+    _tk = kat_belirtec(ad)
+    T = _tk | kat_belirtec(kat.replace(">>>", " "))
+    if "soket" in T and "soket" not in _tk and (_tk & {"kulot", "tayt", "konc", "termal", "dizal", "dizus", "dizal"}):
+        T = T - {"soket"}  # başlık külotlu/tayt/konç diyorsa, kategoriden gelen 'çorap→soket' varsayımı uygulanmaz
     h = kat_cinsiyet_haritasi()
     if h and not _cinsiyet_kumesi(T):
         g = h.get(tr_norm(kat.split(">>>")[0].strip()))
@@ -9478,7 +9483,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v25")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v26")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
