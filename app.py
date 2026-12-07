@@ -6745,6 +6745,20 @@ def kategori_tani(pid, barkod):
             for j, d in adaylar[:8]:
                 out.append(f"   – {d['yol'][-80:]} | adı⊆başlık: {d['son'] <= T_} | bağlam: {baglam_uygun(on_[j], T_)} | nadir: {bool(on_[j][3])} | "
                            f"tip kuralı: {tip_kurali_uygun(d, T_, kel_)} | cinsiyet: {_cinsiyet_kumesi(d['tum'])}")
+            # Stoksuz ürün TEK TUŞ'ta taranmaz; bu ürün stoklu olsaydı başlığa göre nereye giderdi?
+            try:
+                _cn = urun_basligi_kategori_bul(pd.DataFrame([{"barkod": b_, "urun_adi": ad_t, "kategori": kat}]), dug_)
+                if _cn is not None and len(_cn):
+                    _y = str(_cn.iloc[0].get("yol") or "")
+                    out.append("Başlığa göre CANLI hesap (stoksuz da olsa): " + (f"ID {_cn.iloc[0].get('id')} — {_y}" if _y else "kategori BULUNAMADI"))
+                else:
+                    out.append("Başlığa göre CANLI hesap (stoksuz da olsa): kategori BULUNAMADI")
+                # başlıktaki ürün tipine en yakın pazar kategorileri (kelime örtüşmesi)
+                _kt = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(ad_t)))
+                _yak = sorted(((len(_kt & set(re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]).split(">")[-1])))), d["yol"]) for d in dug_), key=lambda x: -x[0])[:5]
+                out.append("Başlığa kelime olarak en yakın 5 pazar kategorisi: " + " || ".join(f"{y[-60:]} ({n})" for n, y in _yak if n))
+            except Exception as e2:
+                out.append(f"Canlı hesap alınamadı: {e2}")
         except Exception as e:
             out.append(f"Ayrıntılı teşhis alınamadı: {e}")
     if pid == "hb" and son:
@@ -9420,7 +9434,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v17")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v18")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
