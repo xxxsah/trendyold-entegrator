@@ -6133,6 +6133,10 @@ def tip_celiskisi(d, baslik):
         yw = {w[:5] for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]))) if len(w) >= 3} & GUCLU_TIP_KOKLERI
     except Exception:
         return False
+    if "corap" in bw and "corap" not in yw:
+        _yt = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(str(d["yol"]))))
+        if not any(w.startswith(("patik", "tozluk")) for w in _yt):
+            return True  # başlığında 'çorap' olan ürün, yolunda 'çorap' geçmeyen hiçbir kategoriye (Boya, Yılbaşı, Kalem Seti, Günlük…) gitmez
     if "corap" in bw and "corap" not in yw and yw:  # çorap ürünü hiçbir zaman başka bir ürün tipi kategorisine (Parfüm, Bileklik…) gitmez; 'Parfümlü çorap' çoraptır
         return True
     return bool(bw and yw and not (bw & yw))
@@ -9496,7 +9500,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v29")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v30")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
