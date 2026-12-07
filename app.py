@@ -7662,7 +7662,10 @@ GENEL_UST_KELIME = {"giyim", "akses", "urunl", "genel", "kate"}  # her yerde ge�
 
 
 def _kat_ad_norm(t):
-    return tr_norm(html.unescape(str(t or ""))).translate(str.maketrans("çğöşü", "cgosu")).strip()
+    m = tr_norm(html.unescape(str(t or ""))).translate(str.maketrans("çğöşü", "cgosu")).strip()
+    for _e in ("t-shirt", "t shirt", "tisort"):  # Tişört = T-Shirt (tam kelime kontrolleri için tek yazım)
+        m = m.replace(_e, "tshirt")
+    return m.replace("sweat shirt", "sweatshirt")
 
 
 def baglam_onhazirla(dugumler):
@@ -9457,7 +9460,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v22")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v23")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
