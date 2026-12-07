@@ -3726,6 +3726,7 @@ def kat_belirtec(t):
         m += " soket"  # türü belirtilmemiş çorap = soket çorap (PTT'de genel 'Kadın Çorap' yaprağı yok); iki taraf da aynı dönüşümden geçer
     if re.search(r"\bcorap", m) and not re.search(r"spor|futbol|basket|tenis|kosu|kaydirmaz|fitness|yoga|outdoor|trekking|klasik", m):
         m += " klasik"  # PTT erkek çorabı yalnızca 'Klasik' ve 'Spor' yapraklarından oluşur; spor belirtilmemişse klasik
+    m = re.sub(r"\bfantezi", "fantazi", m)  # Fantezi = Fantazi
     m = re.sub(r"\bkablosuz\b", "wireless", m)  # 5 harfli kök 'kablo' = 'kablosuz' çakışmasını önler (Şarj Kablosu ≠ Kablosuz Şarj)
     m = re.sub(r"\bsarj alet(?:i|leri|ler)?\b", "sarj cihazi", m)  # PTT/pazarlar: 'Şarj Cihazları'
     m = re.sub(r"\b(?:bilezik kelepce|kelepce bilezik)\b", "bilezik", m)  # tek ürün tipi
@@ -6146,6 +6147,14 @@ def tip_celiskisi(d, baslik):
     return bool(bw and yw and not (bw & yw))
 
 
+def kitap_kategorisi_mi(d):
+    """Yol 'Kitap' altında mı? Kitap başlıkları ürün tipini içermez ('Mutluluk', 'Sokrates'in Sunması'); tür (Psikoloji, Felsefe…) tedarikçi kategorisinden gelir ve güvenilirdir."""
+    try:
+        return any("kitap" in _kat_ad_norm(x) for x in str(d["yol"]).split(">")[:-1])
+    except Exception:
+        return False
+
+
 def urun_kat_uygun_mu(d, on_j, T, baslik):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
     if tip_celiskisi(d, baslik):
@@ -6154,6 +6163,8 @@ def urun_kat_uygun_mu(d, on_j, T, baslik):
     if _kc0 and _pc0 and not (_kc0 & _pc0):
         return False  # kategori yolu cinsiyetli ('Kadın > …') ve ürün başka cinsiyette ('Erkek …') → yanlış kategori
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
+    if kitap_kategorisi_mi(d) and d["son"] and d["son"] <= T:
+        return True  # kitap türü: tedarikçi kategorisi (Psikoloji, Felsefe…) başlıkta aranmaz
     try:
         _sert = bool(ayarlar.get("kat_sert_mod", True))
     except Exception:
@@ -6251,7 +6262,9 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 continue
             tip = False
             if not baglam_uygun(_on[i], T):
-                if ((gevsek and _on[i][2]) or _on[i][3]) and _tam_kelime_var(d["yol"], _kel):
+                if kitap_kategorisi_mi(d):
+                    tip = True  # kitap türü kategorisi: tedarikçi kategorisiyle eşleşiyorsa kabul (tip adayı olarak)
+                elif ((gevsek and _on[i][2]) or _on[i][3]) and _tam_kelime_var(d["yol"], _kel):
                     pass
                 elif tip_kurali_uygun(d, T, _kel):
                     tip = True
@@ -7847,6 +7860,7 @@ GENEL_UST_KELIME = {"giyim", "akses", "urunl", "genel", "kate"}  # her yerde ge�
 def _kat_ad_norm(t):
     m = tr_norm(html.unescape(str(t or ""))).translate(str.maketrans("çğöşü", "cgosu")).strip()
     m = re.sub(r"\bt\s*[-/]?\s*shirt", "tshirt", m)  # 'T-Shirt', 'T shirt', 'T/ shirt'
+    m = re.sub(r"\bfantezi", "fantazi", m)
     m = re.sub(r"\bcorab(?=[a-z]*\b)", "corap", m)
     m = re.sub(r"\b(?:parfumlu|kokulu|bilekli)\b", " ", m)
     m = m.replace("tisort", "tshirt")  # Tişört = T-Shirt (tam kelime kontrolleri için tek yazım)
@@ -9645,7 +9659,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v33")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v35")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
