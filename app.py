@@ -6761,7 +6761,7 @@ def yanlis_kategori_bul(ayar, pid):
     onek = str(pa_al(ayar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
     with closing(baglan()) as c:
         gonderilen = {str(r[0]) for r in c.execute("SELECT DISTINCT barkod FROM pazar_durum WHERE pazar = ? AND durum = 'ok'", (pid,))}
-    gonderilen = {(k[len(onek):] if (onek and k.startswith(onek)) else k) for k in gonderilen}
+    gonderilen = set(gonderilmis_barkodlar(ayar, pid))
     d_ = urunleri_oku()
     d_ = d_[d_["barkod"].astype(str).isin(gonderilen)]
     sat = []
@@ -6769,6 +6769,40 @@ def yanlis_kategori_bul(ayar, pid):
         if not str(kat_sec(pa, ayar, kat_, pid, b_) or "").strip():
             sat.append({"Barkod": b_, "Ürün": ad_[:110], "Tedarikçi kategorisi": kat_[:60]})
     return pd.DataFrame(sat, columns=["Barkod", "Ürün", "Tedarikçi kategorisi"])
+
+
+def gonderilmis_barkodlar(ayar, pid):
+    """Bu pazara 'ok' olarak gönderilmiş ürünlerin PANEL barkodları (HB ön eki atılır)."""
+    onek = str(pa_al(ayar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
+    with closing(baglan()) as c:
+        g = {str(r[0]) for r in c.execute("SELECT DISTINCT barkod FROM pazar_durum WHERE pazar = ? AND durum = 'ok'", (pid,))}
+    liste = {(k[len(onek):] if (onek and k.startswith(onek)) else k) for k in g}
+    try:  # başka entegratörün yönettiği ('dokunma' listesindeki) tedarikçilerin ürünlerine DOKUNMA (ör. Metentegre'deki Colezium)
+        hrc = {str(x) for x in ((ayar.get("pazar_ted_haric") or {}).get(pid) or [])}
+        if hrc:
+            d_ = urunleri_oku()
+            yasak = set(d_.loc[d_["tedarikci"].astype(str).isin(hrc), "barkod"].astype(str))
+            liste -= yasak
+    except Exception:
+        pass
+    return sorted(liste)
+
+
+def barkod_coz(metin):
+    """Yapıştırılan barkodları (panel kodu HS… ya da pazardaki rakamlı barkod) panel barkoduna çevirir. Dönüş: (bulunan, bulunamayan)."""
+    mevcut = {str(b) for b in urunleri_oku()["barkod"].astype(str)}
+    bul, yok = [], []
+    for ham in re.split(r"[\s,;]+", str(metin or "")):
+        x = ham.strip()
+        if not x:
+            continue
+        for a in (x, "HS" + x, x.upper()):
+            if a in mevcut:
+                bul.append(a)
+                break
+        else:
+            yok.append(x)
+    return sorted(set(bul)), yok
 
 
 def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None):
@@ -7070,6 +7104,28 @@ def kategori_esleme_editoru(pid):
                         st.session_state.pop(f"temizlik_{pid}", None)
                     except Exception as e:
                         st.error(f"Hata: {e}")
+        st.markdown("**Elle liste:** Hepsiburada panelinde yanlış kategorili gördüğünüz ürünlerin barkodlarını (ya da Stok Kodu / HS… kodlarını) buraya yapıştırın, her satıra bir tane.")
+        st.caption("Not: 'Bul' yalnızca GÜNCEL kurallara göre kategori verilemeyenleri listeler. Daha önce eski kurallarla yanlış kategoriye gitmiş ama bugün doğru kategoriyi bulabildiğimiz ürünleri BULAMAZ "
+                   "(Hepsiburada ilanın kategorisini bize geri bildirmiyor). Bu ürünler için elle liste ya da aşağıdaki 'tümünü al' seçeneği kullanılır.")
+        _em = st.text_area("Barkodlar", key=f"temizlik_elle_{pid}", height=110, placeholder="HS6620912373\n9195086678\n…")
+        if _em.strip():
+            _bl, _yk = barkod_coz(_em)
+            st.write(f"Bulunan: **{len(_bl)}** · bulunamayan: {len(_yk)}" + (f" ({', '.join(_yk[:8])}…)" if _yk else ""))
+            if _bl and st.checkbox("Evet, bu ürünlerin stoğunu 0'lamak istiyorum", key=f"temizlik_elle_onay_{pid}") and gen(st.button, f"🧹 Bu {len(_bl)} ürünün stoğunu 0'la", key=f"temizlik_elle_btn_{pid}"):
+                try:
+                    _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _bl)
+                    st.success(f"{_ok} ürün gönderildi, {_ht} hata. Pazar yerinde işlenmesi 5-30 dk sürebilir.")
+                except Exception as e:
+                    st.error(f"Hata: {e}")
+        with st.expander("⚠️ Bu pazara gönderilmiş TÜM ürünleri temizlik listesine al (yeniden doğru kategoriyle göndermek için)"):
+            _gb = gonderilmis_barkodlar(ayarlar, pid)
+            st.write(f"Bu pazara gönderilmiş **{len(_gb):,}** ürün var. Hepsinin stoğu 0 olur; sonra pazar yerinde silip yeni kurallarla yeniden gönderebilirsiniz.")
+            if st.checkbox(f"Evet, {len(_gb):,} ürünün tamamını 0'la", key=f"temizlik_tum_onay_{pid}") and gen(st.button, "🧹 Tümünü 0'la", key=f"temizlik_tum_btn_{pid}"):
+                try:
+                    _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _gb)
+                    st.success(f"{_ok} ürün gönderildi, {_ht} hata.")
+                except Exception as e:
+                    st.error(f"Hata: {e}")
         if _kl:
             if st.checkbox("Listedeki ürünleri DOĞRU kategoriyle yeniden gönderdim/oluşturdum; listeden çıkar", key=f"temizlik_cikar_onay_{pid}") and gen(st.button, f"↩️ {len(_kl):,} ürünü listeden çıkar", key=f"temizlik_cikar_{pid}"):
                 _d = dict(ayarlar.get("pazar_kat_sifir") or {})
@@ -9659,7 +9715,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v35")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v37")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
