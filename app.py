@@ -6151,7 +6151,7 @@ def kitap_kategorisi_mi(d, kat):
     """DAR kural: yolda TAM 'Kitap' düğümü olmalı; yaprak genel olmamalı ('Aksesuarlar', 'Hobi', 'Diğer'); yaprağın adı TEDARİKÇİ KATEGORİSİNDE geçmeli
     (kitap türü: Psikoloji, Felsefe…). Başlıkta ürün tipi aranmaz çünkü kitap adları tür içermez."""
     try:
-        if not kat or not d.get("son"):
+        if not kat or not d.get("son") or ">>>" in str(kat):  # kitap XML'inin türleri düz adlardır ('Psikoloji'); '>>>' yollu kategoriler (SÜPERMARKET >>> Sağlık…) kitap değildir
             return False
         segs = [_kat_ad_norm(x) for x in str(d["yol"]).split(">")[:-1]]
         if "kitap" not in segs:
@@ -6168,6 +6168,8 @@ def urun_kat_uygun_mu(d, on_j, T, baslik, kat=None):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
     if tip_celiskisi(d, baslik):
         return False
+    if not (d["son"] - CINSIYET_KELIME):
+        return False  # yaprağın adı yalnızca cinsiyet/yaş kelimesi ('Çocuk', 'Kadın'): ürün tipi içermez, kelime eşleşmesi anlamsız
     _kc0, _pc0 = _cinsiyet_kumesi(d.get("tum") or set()), _cinsiyet_kumesi(T)
     if _kc0 and _pc0 and not (_kc0 & _pc0):
         return False  # kategori yolu cinsiyetli ('Kadın > …') ve ürün başka cinsiyette ('Erkek …') → yanlış kategori
@@ -9738,7 +9740,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v39")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v40")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
