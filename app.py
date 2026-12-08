@@ -6868,7 +6868,7 @@ def hb_listing_sil(ayar, barkodlar, ilerleme=None, en_fazla_sn=200):
             break
         sku = urllib.parse.quote(onek + str(b).strip(), safe="")
         r = http("DELETE", f"{HB_BASE}/listings/merchantid/{m}/sku/{sku}", headers=h, timeout=30, tries=2)
-        if r.status_code in (200, 202, 204, 404):  # 404 = zaten yok
+        if r.status_code in (200, 202, 204):  # 404 başarı SAYILMAZ (adres yanlış olabilir)
             sil += 1
             islenen.append(str(b))
         else:
@@ -9973,7 +9973,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v48")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v49")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
