@@ -4073,6 +4073,20 @@ def kat_sec(pa, ayar, kategori, pid, barkod=None):
     if barkod is None or pid not in _KAT_YUKLEYICI:
         return kat_sec_ham(pa, ayar, kategori, pid, barkod)
     ad = urun_adi_bul(barkod)
+    _oy = (ayar.get("kat_onayli") or {}).get(pid) or {}
+    if str(kategori) in _oy:  # İNSAN ONAYLI tedarikçi-kategorisi eşleşmesi (sihirbazdan): güvenilir; yalnızca açık ürün-tipi çelişkisi engeller
+        _c = str(_oy[str(kategori)] or "").strip()
+        if not _c:
+            return ""  # 'bu kategoriyi gönderme'
+        if _c != "@baslik":
+            try:
+                _ag = pazar_agac(pid)
+                _j = _ag[2].get(_c) if _ag else None
+                if _j is None or not tip_celiskisi(_ag[0][_j], ad):
+                    return _c
+            except Exception:
+                return _c
+
     u = str(urun_kat_haritasi(pid).get(str(barkod), "") or "").strip()
     v = str(kategori_id(pa, ayar, kategori, pid) or "").strip()
     for cid, ham in ((u, True), (v, False)):
@@ -6840,6 +6854,110 @@ def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None):
     return ok, hata
 
 
+def onay_adaylari(pid, kat, ornek_df, dug):
+    """Bir tedarikçi kategorisi için aday pazar kategorileri: (yol, ID, açıklama) listesi. Örnek ürün başlıklarının oylaması + kategori adı eşleşmesi."""
+    sayac = {}
+    try:
+        bul = urun_basligi_kategori_bul(ornek_df.assign(kategori=kat), dug)
+        for _, r in bul.iterrows():
+            k = (str(r["yol"]), str(r["id"]))
+            sayac[k] = sayac.get(k, 0) + 1
+    except Exception:
+        pass
+    adaylar = [(y, i, f"{n}/{len(ornek_df)} örnek ürün başlığı buraya gidiyor") for (y, i), n in sorted(sayac.items(), key=lambda x: -x[1])[:6]]
+    gorulen = {i for _, i, _ in adaylar}
+    try:
+        T = kat_belirtec(str(kat).split(">>>")[-1])
+        if T:
+            ad_ = [(len(d["son"]), d) for d in dug if d["son"] and d["son"] <= T and str(d["ID"]) not in gorulen]
+            for _, d in sorted(ad_, key=lambda x: -x[0])[:4]:
+                adaylar.append((str(d["yol"]), str(d["ID"]), "kategori adıyla eşleşiyor"))
+    except Exception:
+        pass
+    return adaylar
+
+
+def kategori_onay_sihirbazi(pid):
+    """Tedarikçi kategorilerini (ürün sayısı çoktan aza) tek tek insan onayından geçirir. Onaylanan eşleşme güvenlidir ve sıkı kontrolü atlar."""
+    ag = pazar_agac(pid)
+    if ag is None:
+        st.error("Pazar kategori ağacı alınamadı; biraz sonra tekrar deneyin.")
+        return
+    dug = ag[0]
+    oy_tum = dict(ayarlar.get("kat_onayli") or {})
+    oy = dict(oy_tum.get(pid) or {})
+    hazir = st.session_state.get(f"onay_liste_{pid}")
+    if gen(st.button, "📋 Listeyi hazırla / yenile", key=f"onay_hazirla_{pid}") or hazir is None:
+        d_ = urunleri_oku()
+        d_ = d_[pd.to_numeric(d_["stok"], errors="coerce").fillna(0) > 0]
+        hrc = {str(x) for x in ((ayarlar.get("pazar_ted_haric") or {}).get(pid) or [])}
+        if hrc and "tedarikci" in d_.columns:
+            d_ = d_[~d_["tedarikci"].astype(str).isin(hrc)]
+        d_ = d_.assign(kategori=d_["kategori"].fillna("").astype(str))
+        g = d_.groupby("kategori").size().sort_values(ascending=False)
+        hazir = [(str(k), int(v)) for k, v in g.items() if str(k).strip()]
+        st.session_state[f"onay_liste_{pid}"] = hazir
+        st.session_state[f"onay_gec_{pid}"] = []
+        st.session_state[f"onay_df_{pid}"] = d_
+    d_ = st.session_state.get(f"onay_df_{pid}")
+    if d_ is None:
+        return
+    gec = set(st.session_state.get(f"onay_gec_{pid}") or [])
+    toplam_urun = sum(n for _, n in hazir) or 1
+    onayli_urun = sum(n for k, n in hazir if k in oy)
+    st.progress(min(1.0, onayli_urun / toplam_urun), text=f"Onaylanan kategoriler ürünlerin %{100 * onayli_urun // toplam_urun}'ini kapsıyor ({sum(1 for k, _ in hazir if k in oy)}/{len(hazir)} kategori karara bağlandı)")
+    kalan = [(k, n) for k, n in hazir if k not in oy and k not in gec]
+    if not kalan:
+        st.success("Bekleyen kategori kalmadı. Şimdi TEK TUŞ ve Denetim ile sonucu görebilirsiniz.")
+        return
+    kat, n = kalan[0]
+    st.markdown(f"### {kat}")
+    st.caption(f"{n:,} stoklu ürün · sıradaki {len(kalan):,} kategoriden ilki")
+    ornek = d_[d_["kategori"] == kat].drop_duplicates("urun_adi").head(40)
+    st.write("**Örnek ürünler:** " + " | ".join(ornek["urun_adi"].astype(str).str[:60].head(6)))
+    adaylar = onay_adaylari(pid, kat, ornek, dug)
+    anah = f"{pid}_{abs(hash(kat)) % 10**8}"
+    secenek = {f"{y}  —  {a}": i for y, i, a in adaylar}
+    sorgu = st.text_input("Başka kategori ara (kelimeleri yazın)", key=f"onay_ara_{anah}")
+    if sorgu.strip():
+        q = [w for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(sorgu)) if len(w) > 1]
+        bulunan = [d for d in dug if all(w in _kat_ad_norm(d["yol"]) for w in q)][:25]
+        for d in bulunan:
+            secenek[f"{d['yol']}  —  arama sonucu"] = str(d["ID"])
+        if not bulunan:
+            st.warning("Aramayla eşleşen kategori yok.")
+    if secenek:
+        etiket = st.radio("Bu tedarikçi kategorisi pazarda hangi kategoriye gitsin?", list(secenek.keys()), key=f"onay_sec_{anah}")
+    else:
+        etiket = None
+        st.info("Otomatik aday bulunamadı. Yukarıdan kategori arayın ya da 'Gönderme' / 'Başlığa göre' seçeneğini kullanın.")
+    c1, c2, c3, c4 = st.columns(4)
+
+    def kaydet(deger):
+        oy[kat] = deger
+        oy_tum[pid] = oy
+        ayarlar["kat_onayli"] = oy_tum
+        ayar_yaz(ayarlar)
+        st.rerun()
+    if c1.button("✅ Onayla", key=f"onay_ok_{anah}", disabled=etiket is None, use_container_width=True):
+        kaydet(secenek[etiket])
+    if c2.button("🚫 Gönderme", key=f"onay_atla_{anah}", use_container_width=True, help="Bu tedarikçi kategorisindeki ürünler bu pazara gitmesin"):
+        kaydet("")
+    if c3.button("🔤 Başlığa göre", key=f"onay_bas_{anah}", use_container_width=True, help="Karışık bir kategori ('Diğer' gibi): her ürün başlığına göre ayrı karar versin (sıkı kontrol)"):
+        kaydet("@baslik")
+    if c4.button("⏭️ Şimdilik geç", key=f"onay_gec_btn_{anah}", use_container_width=True):
+        st.session_state[f"onay_gec_{pid}"] = list(gec | {kat})
+        st.rerun()
+    if oy:
+        with st.expander(f"Onaylanan kararlar ({len(oy)})"):
+            st.dataframe(pd.DataFrame([{"Tedarikçi kategorisi": k[:70], "Karar": ("Gönderme" if not v else ("Başlığa göre" if v == "@baslik" else v))} for k, v in list(oy.items())[-200:]]), hide_index=True, use_container_width=True)
+            if st.checkbox("Tüm onayları sil", key=f"onay_sil_ok_{pid}") and gen(st.button, "🗑️ Sil", key=f"onay_sil_{pid}"):
+                oy_tum[pid] = {}
+                ayarlar["kat_onayli"] = oy_tum
+                ayar_yaz(ayarlar)
+                st.rerun()
+
+
 def kategori_denetim(pid):
     """GÖNDERİLECEK kategorilerin denetimi: stoklu her ürün için şu an gönderim kapısından geçen kategoriyi bulur, kategori tam yoluna göre gruplar.
     Başlıkla kategori yolu arasında hiç ortak kelime yoksa 'şüpheli' diye işaretler. Dönüş: (tablo DataFrame, şüpheli ürün listesi DataFrame, gönderilemeyen sayısı)."""
@@ -7083,6 +7201,10 @@ def kategori_esleme_editoru(pid):
                     st.write("• " + _l)
             except Exception as e:
                 st.error(f"Hata: {e}")
+    if st.toggle("✅ Kategori onay sihirbazı (ÖNERİLEN): tedarikçi kategorilerini siz onaylayın, sistem güvenle göndersin", key=f"onay_ac_{pid}") and pid in _KAT_YUKLEYICI:
+        st.caption("Ürün sayısı en çok olan tedarikçi kategorisinden başlar. Sistem önerir, siz doğrusunu seçip Onayla'ya basarsınız. Onaylanan kategori o pazarda güvenle gönderilir "
+                   "(başlık kontrolü aranmaz; yalnızca açık ürün tipi çelişkisi engeller). Karışık kategoriler ('Diğer' gibi) için 'Başlığa göre' seçin.")
+        kategori_onay_sihirbazi(pid)
     _sm = st.checkbox("🛡️ Sıkı mod (önerilen): kategori adı ürün BAŞLIĞINDA geçmiyorsa ürün o kategoriye gönderilmez", value=bool(ayarlar.get("kat_sert_mod", True)), key=f"sert_mod_{pid}",
                       help="Tedarikçinin kategori alanı hatalı olabilir (ör. mouse 'Tablet Aksesuarları' yazar). Açıkken yalnızca başlıkla doğrulanan kategoriler gönderilir. Tüm pazarlar için geçerlidir.")
     if _sm != bool(ayarlar.get("kat_sert_mod", True)):
@@ -9746,7 +9868,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v41")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v42")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
