@@ -3731,6 +3731,7 @@ def kat_belirtec(t):
     m = re.sub(r"\bsarj alet(?:i|leri|ler)?\b", "sarj cihazi", m)  # PTT/pazarlar: 'Şarj Cihazları'
     m = re.sub(r"\b(?:bilezik kelepce|kelepce bilezik)\b", "bilezik", m)  # tek ürün tipi
     m = re.sub(r"\bbayan", "kadin", m)  # Bayan = Kadın (pazar kategorileri 'Kadın' der)
+    m = re.sub(r"\btriko\b", "kazak", m)  # Triko = Kazak (başlıkta 'Triko', kategoride 'Kazak')
 
     def _kok(w):  # çoğul/iyelik eki: piller = pil, uçları = uç
         if len(w) >= 7 and w.endswith(("leri", "lari")):
@@ -8093,6 +8094,7 @@ def _kat_ad_norm(t):
     m = re.sub(r"\bfantezi", "fantazi", m)
     m = re.sub(r"\bcorab(?=[a-z]*\b)", "corap", m)
     m = re.sub(r"\b(?:parfumlu|kokulu|bilekli)\b", " ", m)
+    m = re.sub(r"\btriko\b", "kazak", m)
     m = m.replace("tisort", "tshirt")  # Tişört = T-Shirt (tam kelime kontrolleri için tek yazım)
     return m.replace("sweat shirt", "sweatshirt")
 
@@ -9889,7 +9891,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v43")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v44")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
