@@ -3991,7 +3991,7 @@ def kategori_dogrula(pid):
             j = idx.get(str(cid))
             if j is None:
                 return True  # pazar listesinde bulunamayan ID doğrulanamaz; dokunma
-            return urun_kat_uygun_mu(dug[j], on[j], T, ad_)
+            return urun_kat_uygun_mu(dug[j], on[j], T, ad_, kat_)
         kontrol += 1
         if v and gecerli(v):
             gecenler.append(b_)
@@ -4064,7 +4064,7 @@ def kat_dogru(pid, cid, ad, kat):
     if j is None:
         return False
     T = urun_belirtec(ad, kat)
-    return bool(urun_kat_uygun_mu(dug[j], on[j], T, ad))
+    return bool(urun_kat_uygun_mu(dug[j], on[j], T, ad, kat))
 
 
 def kat_sec(pa, ayar, kategori, pid, barkod=None):
@@ -6147,15 +6147,24 @@ def tip_celiskisi(d, baslik):
     return bool(bw and yw and not (bw & yw))
 
 
-def kitap_kategorisi_mi(d):
-    """Yol 'Kitap' altında mı? Kitap başlıkları ürün tipini içermez ('Mutluluk', 'Sokrates'in Sunması'); tür (Psikoloji, Felsefe…) tedarikçi kategorisinden gelir ve güvenilirdir."""
+def kitap_kategorisi_mi(d, kat):
+    """DAR kural: yolda TAM 'Kitap' düğümü olmalı; yaprak genel olmamalı ('Aksesuarlar', 'Hobi', 'Diğer'); yaprağın adı TEDARİKÇİ KATEGORİSİNDE geçmeli
+    (kitap türü: Psikoloji, Felsefe…). Başlıkta ürün tipi aranmaz çünkü kitap adları tür içermez."""
     try:
-        return any("kitap" in _kat_ad_norm(x) for x in str(d["yol"]).split(">")[:-1])
+        if not kat or not d.get("son"):
+            return False
+        segs = [_kat_ad_norm(x) for x in str(d["yol"]).split(">")[:-1]]
+        if "kitap" not in segs:
+            return False
+        genel = GENEL_UST_KELIME | {"hobi", "diger", "genel", "kate", "akses", "urunl"}
+        if not (d["son"] - genel):
+            return False
+        return d["son"] <= kat_belirtec(str(kat).replace(">>>", " "))
     except Exception:
         return False
 
 
-def urun_kat_uygun_mu(d, on_j, T, baslik):
+def urun_kat_uygun_mu(d, on_j, T, baslik, kat=None):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
     if tip_celiskisi(d, baslik):
         return False
@@ -6163,7 +6172,7 @@ def urun_kat_uygun_mu(d, on_j, T, baslik):
     if _kc0 and _pc0 and not (_kc0 & _pc0):
         return False  # kategori yolu cinsiyetli ('Kadın > …') ve ürün başka cinsiyette ('Erkek …') → yanlış kategori
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
-    if kitap_kategorisi_mi(d) and d["son"] and d["son"] <= T:
+    if kitap_kategorisi_mi(d, kat):
         return True  # kitap türü: tedarikçi kategorisi (Psikoloji, Felsefe…) başlıkta aranmaz
     try:
         _sert = bool(ayarlar.get("kat_sert_mod", True))
@@ -6262,7 +6271,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 continue
             tip = False
             if not baglam_uygun(_on[i], T):
-                if kitap_kategorisi_mi(d):
+                if kitap_kategorisi_mi(d, kat):
                     tip = True  # kitap türü kategorisi: tedarikçi kategorisiyle eşleşiyorsa kabul (tip adayı olarak)
                 elif ((gevsek and _on[i][2]) or _on[i][3]) and _tam_kelime_var(d["yol"], _kel):
                     pass
@@ -6282,7 +6291,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 for puan, d, tip, _ps in sorted(_aday_tum, key=lambda x: -x[0]):
                     if _ps == _mp:
                         _ji = idx_.get(id(d))
-                        if _ji is not None and not urun_kat_uygun_mu(d, _on[_ji], T, ad):
+                        if _ji is not None and not urun_kat_uygun_mu(d, _on[_ji], T, ad, kat):
                             continue  # gönderim kapısının reddedeceği adayı seçme (ör. 'Gecelik' → Müzik > Fantazi)
                         en, en_puan, en_tip = d, puan, tip
                         break
@@ -6310,7 +6319,7 @@ def urun_basligi_kategori_bul(df, dugumler, gevsek=False):
                 if len(_tt) == 1:
                     _dn = next((d for d in dugumler if d["yol"] == _tt[0]), None)
                     _jn = idx_.get(id(_dn)) if _dn is not None else None
-                    if _dn is not None and _jn is not None and urun_kat_uygun_mu(_dn, _on[_jn], T, ad):
+                    if _dn is not None and _jn is not None and urun_kat_uygun_mu(_dn, _on[_jn], T, ad, kat):
                         en = _dn
                         aday0 = [(_mx0, _tt[0])]
         if en is not None and en_tip:  # birden çok eşit güçte farklı 'tip' adayı varsa tahmin yürütme, gönderme
@@ -6364,7 +6373,7 @@ def esleme_denetimi(pid, pa):
                             if j is None or b_ not in bil.index:
                                 continue
                             T = urun_belirtec(str(bil.at[b_, "urun_adi"]), str(bil.at[b_, "kategori"]))
-                            if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
+                            if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"]), str(bil.at[b_, "kategori"])):
                                 sup_u.append(b_)
                 st.session_state[f"den_{pid}"] = (sup_k, sup_u, uygun, kontrol_edilemedi, len(ukh or {}))
             except Exception as e:
@@ -6671,7 +6680,7 @@ def kategori_tek_tus(pid):
             if b_ not in bil.index:
                 continue
             T = urun_belirtec(str(bil.at[b_, "urun_adi"]), str(bil.at[b_, "kategori"]))
-            if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"])):
+            if not urun_kat_uygun_mu(dug[j], on[j], T, str(bil.at[b_, "urun_adi"]), str(bil.at[b_, "kategori"])):
                 ukh.pop(b_)
                 ozet["silinen_u"] += 1
     # 2) eşleşmemiş tedarikçi kategorileri: yalnızca sıkı uyum
@@ -9729,7 +9738,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v38")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v39")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
