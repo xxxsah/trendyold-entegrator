@@ -6912,6 +6912,15 @@ def kategori_onay_sihirbazi(pid):
         st.success("Bekleyen kategori kalmadı. Şimdi TEK TUŞ ve Denetim ile sonucu görebilirsiniz.")
         return
     kat, n = kalan[0]
+    _ara = st.text_input("🔎 Belirli bir tedarikçi kategorisine git (ör. Kazak, İslam, Diğer)", key=f"onay_git_{pid}")
+    if _ara.strip():
+        _q = [w for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(_ara)) if len(w) > 1]
+        _bul = [(k_, n_) for k_, n_ in kalan if all(w in _kat_ad_norm(k_) for w in _q)][:30]
+        if _bul:
+            _sec = st.selectbox("Bulunan tedarikçi kategorileri", [f"{k_}  ({n_:,} ürün)" for k_, n_ in _bul], key=f"onay_git_sec_{pid}")
+            kat, n = _bul[[f"{k_}  ({n_:,} ürün)" for k_, n_ in _bul].index(_sec)]
+        else:
+            st.warning("Bekleyen kategoriler arasında bu ad yok (daha önce karara bağlanmış olabilir).")
     st.markdown(f"### {kat}")
     st.caption(f"{n:,} stoklu ürün · sıradaki {len(kalan):,} kategoriden ilki")
     ornek = d_[d_["kategori"] == kat].drop_duplicates("urun_adi").head(40)
@@ -9891,7 +9900,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v44")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v45")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
