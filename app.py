@@ -2681,7 +2681,8 @@ def hb_barkod(kod, pa, merchant, uret=True):
     if g:
         return g
     if pa.get("barkod_benzersiz", True) and merchant:
-        h = int(hashlib.md5(f"{merchant}|{kod}".encode()).hexdigest(), 16) % 10**9
+        _tuz = str(pa.get("barkod_tuz", "") or "").strip()  # tuz değişince üretilen barkodlar değişir → Hepsiburada YENİ ürün kartı açar
+        h = int(hashlib.md5((f"{merchant}|{kod}" + (f"|{_tuz}" if _tuz else "")).encode()).hexdigest(), 16) % 10**9
         return f"869{h:09d}"
     return sabit_barkod(kod, uret)
 
@@ -7497,6 +7498,7 @@ def pazar_ayar_formu(pid):
         hata = None
         if pid == "hb":
             yeni["sku_prefix"] = st.text_input("Merchant SKU öneki (varsa)", value=str(pa.get("sku_prefix", "") or ""))
+            yeni["barkod_tuz"] = st.text_input("Barkod tuzu (yeni ürün kartı açtırmak için; boş = eski barkodlar)", value=str(pa.get("barkod_tuz", "") or ""), help="Gerçek (geçerli) barkodu olmayan ürünlere üretilen barkodu değiştirir. Hepsiburada ürün kartını barkoda göre bağladığı için, yanlış kategorili eski kartlara yapışmamak için SKU önekiyle birlikte değiştirin.")
         if pid in ("n11", "idefix", "trendruum", "ptt", "hb", "pazarama"):
             st.markdown("**Ürün oluşturma ayarları**")
             c1, c2, c3 = st.columns(3)
@@ -9973,7 +9975,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v49")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v50")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
