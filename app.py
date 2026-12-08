@@ -4745,6 +4745,15 @@ def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
     except Exception as e:
         log_yaz(ad, "HATA", f"Gönderilemedi: {e}")
         raise
+    try:  # ürünlerin çoğu pazarda yoksa (HTTP 404) otomatik güncelleme her turda onbinlerce boş istek atıp belleği/CPU'yu tüketir → o pazarın otomatik güncellemesini kapat
+        if hata >= 500 and hata > 20 * max(ok, 1) and "404" in " ".join(map(str, loglar[-8:])) and OTO_BAYRAK.get(pid):
+            _t = ayar_oku()
+            if _t.get(OTO_BAYRAK[pid]):
+                _t[OTO_BAYRAK[pid]] = False
+                ayar_yaz(_t)
+                log_yaz(ad, "BILGI", f"{ad}: ürünlerin çoğu pazarda bulunamadı (404). Otomatik stok/fiyat güncellemesi KAPATILDI; ürünleri gönderince Genel Ayarlar'dan yeniden açın.")
+    except Exception:
+        pass
     son = loglar[-1] if loglar else ""
     if ok == 0 and hata == 0:
         durum = "UYARI"
@@ -9984,7 +9993,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v51")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v52")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
