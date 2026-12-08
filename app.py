@@ -6834,12 +6834,20 @@ def kategori_denetim(pid):
     d_ = urunleri_oku()
     d_ = d_[pd.to_numeric(d_["stok"], errors="coerce").fillna(0) > 0]
     gruplar, supheli, yok = {}, [], 0
-    for b_, ad_, kat_ in zip(d_["barkod"].astype(str), d_["urun_adi"].astype(str), d_["kategori"].fillna("").astype(str)):
+    _ted = d_["tedarikci"].astype(str) if "tedarikci" in d_.columns else pd.Series([""] * len(d_), index=d_.index)
+    _haric = {str(x) for x in ((ayarlar.get("pazar_ted_haric") or {}).get(pid) or [])}
+    _ozet = {}  # tedarikçi → [gidecek, gidemeyecek]
+    for b_, ad_, kat_, ted_ in zip(d_["barkod"].astype(str), d_["urun_adi"].astype(str), d_["kategori"].fillna("").astype(str), _ted):
+        if ted_ in _haric:  # 'dokunma' listesindeki (başka entegratörün yönettiği) tedarikçiler bu denetime girmez
+            continue
         cid = str(kat_sec(pa, ayarlar, kat_, pid, b_) or "").strip()
         j = idx.get(cid) if cid else None
+        _o = _ozet.setdefault(ted_ or "?", [0, 0])
         if j is None:
             yok += 1
+            _o[1] += 1
             continue
+        _o[0] += 1
         yol = str(dug[j]["yol"])
         T = kat_belirtec(ad_)
         Y = kat_belirtec(" ".join(yol.split(">")[-3:])) - GENEL_UST_KELIME - CINSIYET_KELIME
@@ -6860,6 +6868,8 @@ def kategori_denetim(pid):
     tablo = pd.DataFrame(satir, columns=["Kategori (tam yol)", "Ürün", "Şüpheli", "Örnek ürünler"])
     if len(tablo):
         tablo = tablo.sort_values(["Şüpheli", "Ürün"], ascending=False)
+    _ot = pd.DataFrame([{"Tedarikçi": k, "Gidecek ürün": v[0], "Gönderilemeyen": v[1]} for k, v in _ozet.items()], columns=["Tedarikçi", "Gidecek ürün", "Gönderilemeyen"])
+    st.session_state[f"denetim_ted_{pid}"] = _ot.sort_values("Gidecek ürün", ascending=False) if len(_ot) else _ot
     return tablo, pd.DataFrame(supheli, columns=["Ürün", "Barkod", "Gideceği kategori", "Tedarikçi kategorisi"]), yok
 
 
@@ -7074,6 +7084,10 @@ def kategori_esleme_editoru(pid):
         if _dn:
             _tb, _sp, _yok = _dn
             st.info(f"{int(_tb['Ürün'].sum()) if len(_tb) else 0:,} ürün bir kategoriye gidecek ({len(_tb):,} farklı kategori) · {_yok:,} ürün kategorisi bulunamadığı için gönderilmeyecek · {len(_sp):,} ürün şüpheli.")
+            _ot = st.session_state.get(f"denetim_ted_{pid}")
+            if _ot is not None and len(_ot):
+                st.markdown("**Tedarikçiye göre** ('dokunma' listesindekiler hariç):")
+                st.dataframe(_ot, use_container_width=True, hide_index=True)
             if len(_sp):
                 st.markdown("**Şüpheli ürünler** (başlıkta kategori adıyla ortak kelime yok; yanlış olabilir):")
                 st.dataframe(_sp, use_container_width=True, hide_index=True, height=320)
@@ -9715,7 +9729,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v37")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v38")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
