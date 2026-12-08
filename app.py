@@ -6159,6 +6159,12 @@ def kitap_kategorisi_mi(d, kat):
         genel = GENEL_UST_KELIME | {"hobi", "diger", "genel", "kate", "akses", "urunl"}
         if not (d["son"] - genel):
             return False
+        # Eğitim/ders kitabı/sınav/dijital dergi dalları: tedarikçi kategorisi bunları açıkça söylemiyorsa roman, felsefe, tarih gibi türler oraya konmaz
+        _kw = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(str(kat))))
+        _yw = set(re.findall(r"[a-z0-9]+", " ".join(segs)))
+        for _z in ("egitim", "ders", "sinav", "dijital", "dergi", "dergiler", "okul", "yabanci"):
+            if _z in _yw and _z not in _kw:
+                return False
         return d["son"] <= kat_belirtec(str(kat).replace(">>>", " "))
     except Exception:
         return False
@@ -6168,8 +6174,8 @@ def urun_kat_uygun_mu(d, on_j, T, baslik, kat=None):
     """Kayıtlı ürün-kategori eşleşmesi aynı kurallarla (bağlam ya da nadir ad + tam kelime) hâlâ geçerli mi?"""
     if tip_celiskisi(d, baslik):
         return False
-    if not (d["son"] - CINSIYET_KELIME):
-        return False  # yaprağın adı yalnızca cinsiyet/yaş kelimesi ('Çocuk', 'Kadın'): ürün tipi içermez, kelime eşleşmesi anlamsız
+    if not (d["son"] - CINSIYET_KELIME - GENEL_UST_KELIME - {"diger", "genel", "kate", "akses", "urunl"}):
+        return False  # yaprağın adı yalnızca genel kelimeden ('Aksesuar', 'Diğer') ya da cinsiyet/yaştan ('Çocuk') yalnızca cinsiyet/yaş kelimesi ('Çocuk', 'Kadın'): ürün tipi içermez, kelime eşleşmesi anlamsız
     _kc0, _pc0 = _cinsiyet_kumesi(d.get("tum") or set()), _cinsiyet_kumesi(T)
     if _kc0 and _pc0 and not (_kc0 & _pc0):
         return False  # kategori yolu cinsiyetli ('Kadın > …') ve ürün başka cinsiyette ('Erkek …') → yanlış kategori
@@ -9740,7 +9746,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v40")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v41")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
