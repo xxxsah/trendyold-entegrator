@@ -7350,9 +7350,9 @@ def kategori_esleme_editoru(pid):
                 except Exception as e:
                     st.error(f"Hata: {e}")
         with st.expander("⚠️ Bu pazara gönderilmiş TÜM ürünleri temizlik listesine al (yeniden doğru kategoriyle göndermek için)"):
-            _gb = gonderilmis_barkodlar(ayarlar, pid)
+            _gb = gonderilmis_barkodlar(ayarlar, pid) if st.toggle("Listeyi yükle (birkaç saniye sürer)", key=f"temizlik_tum_ac_{pid}") else []
             st.write(f"Bu pazara gönderilmiş **{len(_gb):,}** ürün var. Hepsinin stoğu 0 olur; sonra pazar yerinde silip yeni kurallarla yeniden gönderebilirsiniz.")
-            if st.checkbox(f"Evet, {len(_gb):,} ürünün tamamını 0'la", key=f"temizlik_tum_onay_{pid}") and gen(st.button, "🧹 Tümünü 0'la", key=f"temizlik_tum_btn_{pid}"):
+            if _gb and st.checkbox(f"Evet, {len(_gb):,} ürünün tamamını 0'la", key=f"temizlik_tum_onay_{pid}") and gen(st.button, "🧹 Tümünü 0'la", key=f"temizlik_tum_btn_{pid}"):
                 try:
                     _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _gb)
                     st.success(f"{_ok} ürün gönderildi, {_ht} hata.")
@@ -7360,11 +7360,16 @@ def kategori_esleme_editoru(pid):
                     st.error(f"Hata: {e}")
         if pid == "hb":
             with st.expander("🗑️ Hepsiburada'dan ilanları TOPLU SİL (geri alınamaz)"):
-                _bar = gonderilmis_barkodlar(ayarlar, pid)
-                _silinmis = set(map(str, st.session_state.get("hb_silinen") or []))
-                _bar = [b_ for b_ in _bar if b_ not in _silinmis]
+                if not st.toggle("Silme aracını aç (ürün listesini yükler, birkaç saniye sürer)", key=f"hbsil_ac_{pid}"):
+                    _bar = []
+                else:
+                    if "hb_sil_liste" not in st.session_state:
+                        st.session_state["hb_sil_liste"] = gonderilmis_barkodlar(ayarlar, pid)
+                    _silinmis = set(map(str, st.session_state.get("hb_silinen") or []))
+                    _bar = [b_ for b_ in st.session_state["hb_sil_liste"] if b_ not in _silinmis]
                 st.warning("Yalnızca bizim gönderdiğimiz ürünler silinir. 'dokunma' listesindeki tedarikçiler (Colezium/Metentegre) kapsam DIŞINDA. Silinen ilan geri gelmez; ürünleri doğru kategoriyle yeniden göndermeniz gerekir.")
-                st.write(f"Silinebilecek ürün: **{len(_bar):,}**")
+                if _bar:
+                    st.write(f"Silinebilecek ürün: **{len(_bar):,}**")
                 _sn = int(st.number_input("Kaç ürün silinsin? (ÖNCE 5 ile deneyin, Hepsiburada panelinde silindiğini görün)", 1, max(1, len(_bar)), min(5, max(1, len(_bar))), key=f"hbsil_n_{pid}")) if _bar else 0
                 _yz = st.text_input("Onay için SİL yazın", key=f"hbsil_yaz_{pid}")
                 if _bar and _yz.strip().upper() in ("SIL", "SİL") and gen(st.button, f"🗑️ {_sn:,} ilanı SİL", key=f"hbsil_btn_{pid}"):
@@ -9968,7 +9973,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v47")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v48")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
