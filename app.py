@@ -6961,6 +6961,22 @@ def kategori_onay_sihirbazi(pid):
     if oy:
         with st.expander(f"Onaylanan kararlar ({len(oy)})"):
             st.dataframe(pd.DataFrame([{"Tedarikçi kategorisi": k[:70], "Karar": ("Gönderme" if not v else ("Başlığa göre" if v == "@baslik" else v))} for k, v in list(oy.items())[-200:]]), hide_index=True, use_container_width=True)
+            _qa = st.text_input("🔎 Karar listesinde ara (ör. Kazak)", key=f"onay_kara_ara_{pid}")
+            _ks = [k for k in oy if all(w in _kat_ad_norm(k) for w in [w for w in re.findall(r"[a-z0-9]+", _kat_ad_norm(_qa)) if len(w) > 1])] if _qa.strip() else []
+            if _qa.strip():
+                if not _ks:
+                    st.info("Karar verilmiş kategoriler arasında bu ad yok.")
+                for _k in _ks[:20]:
+                    _v = oy[_k]
+                    st.write(f"**{_k[:80]}** → {'Gönderme' if not _v else ('Başlığa göre' if _v == '@baslik' else _v)}")
+                _gs = st.multiselect("Kararı silinecek kategoriler (listeye yeniden gelir)", _ks[:20], key=f"onay_kara_sec_{pid}")
+                if _gs and gen(st.button, f"↩️ {len(_gs)} kararı sil", key=f"onay_kara_sil_{pid}"):
+                    for _k in _gs:
+                        oy.pop(_k, None)
+                    oy_tum[pid] = oy
+                    ayarlar["kat_onayli"] = oy_tum
+                    ayar_yaz(ayarlar)
+                    st.rerun()
             if st.checkbox("Tüm onayları sil", key=f"onay_sil_ok_{pid}") and gen(st.button, "🗑️ Sil", key=f"onay_sil_{pid}"):
                 oy_tum[pid] = {}
                 ayarlar["kat_onayli"] = oy_tum
@@ -9900,7 +9916,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v45")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v46")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
