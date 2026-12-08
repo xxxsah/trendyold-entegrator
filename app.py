@@ -9187,6 +9187,9 @@ def ana_siparisleri_yukle(zorla=False):
     return onbellek
 
 
+_ANA_ONB = {}
+
+
 def ana_siparis_kutulari():
     st.markdown(siparis_karti_css(), unsafe_allow_html=True)
     b1, b2 = st.columns([4, 1])
@@ -9197,10 +9200,16 @@ def ana_siparis_kutulari():
     veri = ana_siparisleri_yukle(zorla)
     stok_harita = {}
     try:
-        _u = urunleri_oku()
-        if not _u.empty:
-            stok_harita = _u.groupby("barkod")["stok"].max().to_dict()
-        siparis_ted_doldur(_u)
+        _im = _urun_imzasi()
+        _c = _ANA_ONB.get("c")
+        if _c is not None and _im is not None and _c[0] == _im and _SIP_TED:
+            stok_harita = _c[1]  # ürün tablosu değişmediyse 87 bin satırı her tıklamada yeniden gruplama
+        else:
+            _u = urunleri_oku()
+            if not _u.empty:
+                stok_harita = _u.groupby("barkod")["stok"].max().to_dict()
+            siparis_ted_doldur(_u)
+            _ANA_ONB["c"] = (_im, stok_harita)
     except Exception:
         pass
     kutular = list(PAZAR.keys())
@@ -9975,7 +9984,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v50")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v51")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
