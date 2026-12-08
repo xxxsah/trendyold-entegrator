@@ -6969,6 +6969,7 @@ def kategori_denetim(pid):
     d_ = urunleri_oku()
     d_ = d_[pd.to_numeric(d_["stok"], errors="coerce").fillna(0) > 0]
     gruplar, supheli, yok = {}, [], 0
+    _sk = {}  # (tedarikçi kategorisi, gideceği kategori) → şüpheli ürün sayısı
     _ted = d_["tedarikci"].astype(str) if "tedarikci" in d_.columns else pd.Series([""] * len(d_), index=d_.index)
     _haric = {str(x) for x in ((ayarlar.get("pazar_ted_haric") or {}).get(pid) or [])}
     _ozet = {}  # tedarikçi → [gidecek, gidemeyecek]
@@ -6987,6 +6988,8 @@ def kategori_denetim(pid):
         T = kat_belirtec(ad_)
         Y = kat_belirtec(" ".join(yol.split(">")[-3:])) - GENEL_UST_KELIME - CINSIYET_KELIME
         sup = not (T & Y)
+        if sup:
+            _sk[(kat_, yol)] = _sk.get((kat_, yol), 0) + 1
         g = gruplar.setdefault(yol, {"Kategori (tam yol)": yol, "Ürün": 0, "Şüpheli": 0, "Örnek ürünler": []})
         g["Ürün"] += 1
         if sup:
@@ -7004,6 +7007,8 @@ def kategori_denetim(pid):
     if len(tablo):
         tablo = tablo.sort_values(["Şüpheli", "Ürün"], ascending=False)
     _ot = pd.DataFrame([{"Tedarikçi": k, "Gidecek ürün": v[0], "Gönderilemeyen": v[1]} for k, v in _ozet.items()], columns=["Tedarikçi", "Gidecek ürün", "Gönderilemeyen"])
+    st.session_state[f"denetim_sk_{pid}"] = pd.DataFrame([{"Tedarikçi kategorisi": k[0], "Şüpheli ürün": n, "Gideceği kategori": k[1], "Onaylı mı": "evet" if k[0] in ((ayarlar.get("kat_onayli") or {}).get(pid) or {}) else "hayır"}
+                                                          for k, n in sorted(_sk.items(), key=lambda x: -x[1])[:150]], columns=["Tedarikçi kategorisi", "Şüpheli ürün", "Gideceği kategori", "Onaylı mı"])
     st.session_state[f"denetim_ted_{pid}"] = _ot.sort_values("Gidecek ürün", ascending=False) if len(_ot) else _ot
     return tablo, pd.DataFrame(supheli, columns=["Ürün", "Barkod", "Gideceği kategori", "Tedarikçi kategorisi"]), yok
 
@@ -7227,6 +7232,22 @@ def kategori_esleme_editoru(pid):
             if _ot is not None and len(_ot):
                 st.markdown("**Tedarikçiye göre** ('dokunma' listesindekiler hariç):")
                 st.dataframe(_ot, use_container_width=True, hide_index=True)
+            _skd = st.session_state.get(f"denetim_sk_{pid}")
+            if _skd is not None and len(_skd):
+                st.markdown("**Şüpheli ürünler hangi tedarikçi kategorisinden geliyor?** (hatalı bir ONAY bu listede görünür; onayını geri alıp doğrusunu seçin):")
+                st.dataframe(_skd, use_container_width=True, hide_index=True, height=300)
+                _onayli = [k for k in _skd["Tedarikçi kategorisi"].tolist() if k in ((ayarlar.get("kat_onayli") or {}).get(pid) or {})]
+                if _onayli:
+                    _geri = st.multiselect("Onayını geri almak istediğiniz tedarikçi kategorileri", _onayli, key=f"onay_geri_{pid}")
+                    if _geri and gen(st.button, f"↩️ {len(_geri)} kategorinin onayını geri al", key=f"onay_geri_btn_{pid}"):
+                        _t = dict(ayarlar.get("kat_onayli") or {})
+                        _o = dict(_t.get(pid) or {})
+                        for _k in _geri:
+                            _o.pop(_k, None)
+                        _t[pid] = _o
+                        ayarlar["kat_onayli"] = _t
+                        ayar_yaz(ayarlar)
+                        st.success("Onaylar geri alındı. Onay sihirbazında bu kategoriler yeniden sorulacak (listeyi yenileyin).")
             if len(_sp):
                 st.markdown("**Şüpheli ürünler** (başlıkta kategori adıyla ortak kelime yok; yanlış olabilir):")
                 st.dataframe(_sp, use_container_width=True, hide_index=True, height=320)
@@ -9868,7 +9889,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v42")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v43")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
