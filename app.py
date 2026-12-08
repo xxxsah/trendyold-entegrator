@@ -6855,6 +6855,38 @@ def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None):
     return ok, hata
 
 
+def hb_listing_sil(ayar, barkodlar, ilerleme=None, en_fazla_sn=200):
+    """Hepsiburada'da merchantSku ile ilanı (listing) siler: DELETE /listings/merchantid/{m}/sku/{sku}. GERİ ALINAMAZ.
+    Dönüş: (silinen, hata, ilk_hata_metni, işlenen_barkodlar). Süre sınırı aşılırsa kalanları işlemez (sonra devam edilir)."""
+    m = kimlik(ayar, "hb_merchant_id")
+    onek = str(pa_al(ayar, "hb").get("sku_prefix", "") or "")
+    h = hb_header(ayar)
+    sil, hata, ilk, islenen = 0, 0, "", []
+    t0 = time.time()
+    for i, b in enumerate(barkodlar):
+        if time.time() - t0 > en_fazla_sn:
+            break
+        sku = urllib.parse.quote(onek + str(b).strip(), safe="")
+        r = http("DELETE", f"{HB_BASE}/listings/merchantid/{m}/sku/{sku}", headers=h, timeout=30, tries=2)
+        if r.status_code in (200, 202, 204, 404):  # 404 = zaten yok
+            sil += 1
+            islenen.append(str(b))
+        else:
+            hata += 1
+            if not ilk:
+                ilk = f"HTTP {r.status_code}: {(r.text or '')[:300]}"
+            if hata >= 5 and sil == 0:
+                break  # ilk denemeler hep hata veriyorsa dur
+        if ilerleme and i % 10 == 0:
+            try:
+                ilerleme(min(1.0, (i + 1) / len(barkodlar)))
+            except Exception:
+                pass
+        time.sleep(0.15)
+    log_yaz("Hepsiburada", "OK" if hata == 0 else "KISMİ", f"Toplu silme: {sil} ilan silindi, {hata} hata. {ilk}")
+    return sil, hata, ilk, islenen
+
+
 def onay_adaylari(pid, kat, ornek_df, dug):
     """Bir tedarikçi kategorisi için aday pazar kategorileri: (yol, ID, açıklama) listesi. Örnek ürün başlıklarının oylaması + kategori adı eşleşmesi."""
     sayac = {}
@@ -7326,6 +7358,26 @@ def kategori_esleme_editoru(pid):
                     st.success(f"{_ok} ürün gönderildi, {_ht} hata.")
                 except Exception as e:
                     st.error(f"Hata: {e}")
+        if pid == "hb":
+            with st.expander("🗑️ Hepsiburada'dan ilanları TOPLU SİL (geri alınamaz)"):
+                _bar = gonderilmis_barkodlar(ayarlar, pid)
+                _silinmis = set(map(str, st.session_state.get("hb_silinen") or []))
+                _bar = [b_ for b_ in _bar if b_ not in _silinmis]
+                st.warning("Yalnızca bizim gönderdiğimiz ürünler silinir. 'dokunma' listesindeki tedarikçiler (Colezium/Metentegre) kapsam DIŞINDA. Silinen ilan geri gelmez; ürünleri doğru kategoriyle yeniden göndermeniz gerekir.")
+                st.write(f"Silinebilecek ürün: **{len(_bar):,}**")
+                _sn = int(st.number_input("Kaç ürün silinsin? (ÖNCE 5 ile deneyin, Hepsiburada panelinde silindiğini görün)", 1, max(1, len(_bar)), min(5, max(1, len(_bar))), key=f"hbsil_n_{pid}")) if _bar else 0
+                _yz = st.text_input("Onay için SİL yazın", key=f"hbsil_yaz_{pid}")
+                if _bar and _yz.strip().upper() in ("SIL", "SİL") and gen(st.button, f"🗑️ {_sn:,} ilanı SİL", key=f"hbsil_btn_{pid}"):
+                    _pb = st.progress(0.0, text="Siliniyor…")
+                    try:
+                        _s, _h, _ik, _isl = hb_listing_sil(ayarlar, _bar[:_sn], ilerleme=lambda x: _pb.progress(x))
+                        st.session_state["hb_silinen"] = list(_silinmis | set(_isl))
+                        if _s:
+                            st.success(f"{_s} ilan silindi, {_h} hata. Hepsiburada panelinde birkaç dakika sonra kontrol edin." + (" Süre dolduysa düğmeye tekrar basın, kalanlar devam eder." if len(_isl) < _sn and not _h else ""))
+                        if _h:
+                            st.error(f"{_h} hata. İlk hata: {_ik}")
+                    except Exception as e:
+                        st.error(f"Hata: {e}")
         if _kl:
             if st.checkbox("Listedeki ürünleri DOĞRU kategoriyle yeniden gönderdim/oluşturdum; listeden çıkar", key=f"temizlik_cikar_onay_{pid}") and gen(st.button, f"↩️ {len(_kl):,} ürünü listeden çıkar", key=f"temizlik_cikar_{pid}"):
                 _d = dict(ayarlar.get("pazar_kat_sifir") or {})
@@ -9916,7 +9968,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v46")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v47")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
