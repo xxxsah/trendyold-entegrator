@@ -3571,6 +3571,10 @@ def ptt_sonuc_sorgula(ayar, takip_id):
     if not re.fullmatch(r"[A-Za-z0-9_\-]{1,100}", tid):
         raise ValueError("Geçersiz trackingId.")
     r = http("POST", f"{PTT_BASE}/products/tracking-result/{tid}", headers=ptt_header(ayar), timeout=30, tries=2)
+    if r.status_code in (404, 405):  # yöntem yanlışsa (405) GET ile dene
+        r2 = http("GET", f"{PTT_BASE}/products/tracking-result/{tid}", headers=ptt_header(ayar), timeout=30, tries=2)
+        if r2.status_code == 200 or r.status_code == 405:
+            r = r2
     return r.status_code, r.text[:4000]
 
 
@@ -10004,7 +10008,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v54")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v55")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
