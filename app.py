@@ -3091,6 +3091,8 @@ def ptt_guncelle(ayar, df, ilerleme=None):
     son = son_fiyatlar("ptt")
     for r in kayit_listesi(df):
         fiyat = fiyat_belirle(r, son)  # fiyatı yoksa son gönderilen fiyatla STOK yine de gider
+        if fiyat <= 1 and _i(r.get("stok")) <= 0:
+            fiyat = 999.0  # stok 0 gönderirken son fiyat bilinmiyorsa (ör. yeniden başlatma sonrası) PTT yine de fiyat ister; stok 0 olduğundan satılmaz, sonraki normal gönderimde fiyat düzelir
         if fiyat <= 1:  # PTT KDV dahil fiyatın 1'den büyük olmasını ister
             atlanan += 1
             if _i(r.get("stok")) <= 0:
@@ -9993,7 +9995,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v52")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v53")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
