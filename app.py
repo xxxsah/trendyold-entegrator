@@ -8636,6 +8636,15 @@ def pazar_tedarikci_sifir_paneli(pid, ted_liste):
             except Exception as e:
                 st.session_state[f"pts_bild_{pid}"] = f"Kilit kondu ama gönderim hatası: {e}"
             st.rerun()
+        if sec in kapali and gen(st.button, f"🔁 {ad}: {sec} için stok 0'ı YENİDEN gönder (kilit zaten açık)", key=f"pts_yeniden_{pid}", disabled=not bagli,
+                                 help="Kilit konduğu hâlde pazarda stok hâlâ dolu görünüyorsa 0 değerini bu ürünlere tekrar gönderir. Kilidi açmaz."):
+            try:
+                with st.spinner(f"{ad} pazarına stok 0 yeniden gönderiliyor ({len(df_t):,} ürün)..."):
+                    ok, hata, ozet = pazara_gonder(ayarlar, pid, df_t)
+                st.session_state[f"pts_bild_{pid}"] = f"{sec}: {ad} pazarında stok 0 yeniden gönderildi (başarılı {ok}, hatalı {hata}). {ozet}"
+            except Exception as e:
+                st.session_state[f"pts_bild_{pid}"] = f"Gönderim hatası: {e}"
+            st.rerun()
         if gen(c2.button, f"🟢 {ad}: {sec} stoğunu TEKRAR AÇ", key=f"pts_ac_{pid}", disabled=not (bagli and sec in kapali)):
             d_ = dict(ayarlar.get("pazar_ted_sifir") or {})
             d_[pid] = [x for x in (d_.get(pid) or []) if x != sec]
@@ -9995,7 +10004,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v53")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v54")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
