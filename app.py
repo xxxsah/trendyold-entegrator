@@ -6864,15 +6864,26 @@ def pazar_excel_yetim_bul(ayar, pid, dosya):
         except ImportError:
             raise RuntimeError("Excel okumak için 'openpyxl' paketi gerekli: GitHub'daki requirements.txt dosyasına 'openpyxl' satırını ekleyin, uygulama yenilenince tekrar deneyin.")
         wb = openpyxl.load_workbook(dosya, read_only=True, data_only=True)  # satır satır okur: 40 bin ürünlük dosya belleği doldurmaz
-        ws = wb.worksheets[0]
-        satir_it = ws.iter_rows(values_only=True)
-        baslik = None
-        for ilk in satir_it:
-            if ilk and any(str(x or "").strip() for x in ilk):
-                baslik = [str(x or "").strip() for x in ilk]
+        baslik, satir_it = None, iter(())
+        _kodlar_ = ("stokkodu", "stockcode", "saticistokkodu", "merchantsku", "sku", "barkod", "barcode")
+        for ws in wb.worksheets:  # birden çok sayfa varsa stok kodu sütunu olan sayfayı seç
+            try:
+                ws.reset_dimensions()  # N11 dosyalarında boyut bilgisi bozuk olabilir (yalnızca ilk satır okunur); tüm satırları oku
+            except Exception:
+                pass
+            it = ws.iter_rows(values_only=True)
+            for _n, ilk in enumerate(it):
+                if _n > 15:
+                    break
+                if ilk and any(str(x or "").strip() for x in ilk):
+                    cand = [str(x or "").strip() for x in ilk]
+                    if any(tr_norm(c).replace(" ", "") in _kodlar_ for c in cand):
+                        baslik, satir_it = cand, it
+                        break
+            if baslik:
                 break
         if not baslik:
-            raise ValueError("Excel dosyası boş görünüyor.")
+            raise ValueError("Excel'de 'Stok Kodu' / 'Barkod' başlığı bulunamadı (ilk 15 satıra bakıldı).")
         _ad = lambda x: tr_norm(x).replace(" ", "")
         _kod_ad = ["stokkodu", "stockcode", "saticistokkodu", "merchantsku", "sku", "barkod", "barcode"]
         _stok_ad = ["stok", "stokadedi", "stokmiktari", "adet", "miktar", "quantity", "mevcutstok"]
@@ -10152,7 +10163,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v60")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v61")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
