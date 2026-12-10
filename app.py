@@ -1899,6 +1899,8 @@ def n11_guncelle(ayar, df, ilerleme=None):
     for r in kayit_listesi(df):
         fiyat = fiyat_belirle(r, son)
         stok = max(_i(r.get("stok")), 0)
+        if fiyat <= 0 and stok == 0:
+            fiyat = 999.0  # son fiyat bilinmiyor (yeniden başlatma sonrası): stok 0 yine de gitsin; satılamaz, sonraki normal gönderimde fiyat düzelir
         if fiyat <= 0:
             atlanan += 1
             if stok == 0:
@@ -2320,6 +2322,8 @@ def idefix_guncelle(ayar, df, ilerleme=None):
         bk = idefix_barkod(r["barkod"], ayar)
         fiyat = fiyat_belirle(r, son)
         stok = max(_i(r.get("stok")), 0)
+        if bk and fiyat <= 0 and stok == 0:
+            fiyat = 999.0  # son fiyat bilinmiyor: stok 0 yine de gitsin (satılamaz, sonraki normal gönderimde fiyat düzelir)
         if not bk or fiyat <= 0:
             atlanan += 1
             if bk and stok == 0:
@@ -6839,6 +6843,58 @@ def gonderilmis_barkodlar(ayar, pid):
     return sorted(liste)
 
 
+def pazar_excel_yetim_bul(ayar, pid, dosya):
+    """Pazar yerinin 'Excel ile indir' dosyasından: pazarda STOKLU görünen ama sistemimizde stoklu olmayan ürünleri bulur.
+    'dokunma' listesindeki tedarikçilerin ürünleri (Metentegre vb.) asla yetim sayılmaz. Dönüş: (DataFrame, kolon_adi_kod, kolon_adi_stok)."""
+    ad = str(getattr(dosya, "name", "")).lower()
+    if ad.endswith((".csv", ".txt")):
+        raw = pd.read_csv(dosya, dtype=str, sep=None, engine="python", encoding="utf-8-sig")
+    else:
+        raw = pd.read_excel(dosya, dtype=str)
+    raw.columns = [str(c).strip() for c in raw.columns]
+    def _bul(adaylar):
+        for a_ in adaylar:
+            for c in raw.columns:
+                if tr_norm(c).replace(" ", "") == tr_norm(a_).replace(" ", ""):
+                    return c
+        for a_ in adaylar:
+            for c in raw.columns:
+                if tr_norm(a_).replace(" ", "") in tr_norm(c).replace(" ", ""):
+                    return c
+        return None
+    kod_c = _bul(["Stok Kodu", "stockCode", "Satıcı Stok Kodu", "Merchant SKU", "SKU", "Barkod", "Barcode"])
+    stok_c = _bul(["Stok", "Stok Adedi", "Stok Miktarı", "Adet", "Miktar", "Quantity", "Mevcut Stok"])
+    if not kod_c:
+        raise ValueError("Dosyada 'Stok Kodu' / 'Barkod' sütunu bulunamadı. Sütunlar: " + ", ".join(raw.columns[:15]))
+    d_ = urunleri_oku()
+    hrc = {str(x) for x in ((ayar.get("pazar_ted_haric") or {}).get(pid) or [])}
+    stoklu = pd.to_numeric(d_["stok"], errors="coerce").fillna(0) > 0
+    koru = d_["tedarikci"].astype(str).isin(hrc) if hrc else pd.Series(False, index=d_.index)
+    bilinen = {str(b).strip() for b in d_.loc[stoklu | koru, "barkod"].astype(str)}
+    uret = bool(pa_al(ayar, pid).get("gecici_barkod", True)) if pid in ("ptt", "hb", "n11", "idefix") else False
+    for b in list(bilinen):  # pazarda üretilmiş barkod biçimleri de 'bilinen' sayılır
+        try:
+            x = sabit_barkod(b, uret)
+            if x:
+                bilinen.add(str(x))
+        except Exception:
+            pass
+    onek = str(pa_al(ayar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
+    satirlar = []
+    for _, r in raw.iterrows():
+        kod = str(r.get(kod_c) or "").strip()
+        if not kod or kod.lower() == "nan":
+            continue
+        ham = kod[len(onek):] if (onek and kod.startswith(onek)) else kod
+        if ham in bilinen or kod in bilinen:
+            continue
+        pst = _i(str(r.get(stok_c) or "0").replace(",", ".").split(".")[0]) if stok_c else None
+        if stok_c and (pst or 0) <= 0:
+            continue  # pazarda zaten stoğu yok
+        satirlar.append({"Stok kodu": ham, "Pazardaki stok": pst if stok_c else "?"})
+    return pd.DataFrame(satirlar, columns=["Stok kodu", "Pazardaki stok"]), kod_c, stok_c
+
+
 def barkod_coz(metin):
     """Yapıştırılan barkodları (panel kodu HS… ya da pazardaki rakamlı barkod) panel barkoduna çevirir. Dönüş: (bulunan, bulunamayan)."""
     mevcut = {str(b) for b in urunleri_oku()["barkod"].astype(str)}
@@ -7368,6 +7424,30 @@ def kategori_esleme_editoru(pid):
                     st.success(f"{_ok} ürün gönderildi, {_ht} hata. Pazar yerinde işlenmesi 5-30 dk sürebilir.")
                 except Exception as e:
                     st.error(f"Hata: {e}")
+        with st.expander("📥 Pazar yeri Excel'inden: pazarda stoklu görünen ama sistemde olmayan ürünleri bul ve 0'la"):
+            st.caption(f"{PAZAR_AD.get(pid, pid)} satıcı panelinde ürün listesini **Excel ile indirin** ve buraya yükleyin. Pazarda stoğu olan ama sistemimizde stoklu görünmeyen ürünler listelenir. "
+                       "'dokunma' listesindeki tedarikçilerin (Metentegre'deki Colezium vb.) ürünlerine dokunulmaz.")
+            _ex = st.file_uploader("Pazar yeri ürün listesi (xlsx / csv)", type=["xlsx", "xls", "csv", "txt"], key=f"yetim_ex_{pid}")
+            if _ex is not None and gen(st.button, "🔎 Dosyayı tara", key=f"yetim_ex_btn_{pid}"):
+                try:
+                    st.session_state[f"yetim_ex_{pid}_sonuc"] = pazar_excel_yetim_bul(ayarlar, pid, _ex)
+                except Exception as e:
+                    st.session_state[f"yetim_ex_{pid}_sonuc"] = None
+                    st.error(f"Hata: {e}")
+            _yr = st.session_state.get(f"yetim_ex_{pid}_sonuc")
+            if _yr:
+                _ydf, _kc, _sc = _yr
+                st.write(f"Okunan sütunlar → kod: **{_kc}** · stok: **{_sc or 'bulunamadı (hepsi aday sayıldı)'}**")
+                st.info(f"Pazarda stoklu ama sistemimizde stoklu olmayan: **{len(_ydf):,}** ürün.")
+                if len(_ydf):
+                    st.dataframe(_ydf.head(300), use_container_width=True, hide_index=True, height=260)
+                    _yn = int(st.number_input("Kaç ürünün stoğu 0'lansın? (önce 5–20 ile deneyin)", 1, len(_ydf), min(20, len(_ydf)), key=f"yetim_ex_n_{pid}"))
+                    if st.checkbox("Listeyi kontrol ettim, bu ürünlerin pazardaki stoğunu 0'lamak istiyorum", key=f"yetim_ex_onay_{pid}") and gen(st.button, f"🧹 İlk {_yn} ürünün stoğunu 0'la", key=f"yetim_ex_sifir_{pid}"):
+                        try:
+                            _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _ydf["Stok kodu"].head(_yn).tolist())
+                            st.success(f"{_ok} ürün gönderildi, {_ht} hata. Pazar yerinde 5-30 dk içinde işlenir.")
+                        except Exception as e:
+                            st.error(f"Hata: {e}")
         with st.expander("⚠️ Bu pazara gönderilmiş TÜM ürünleri temizlik listesine al (yeniden doğru kategoriyle göndermek için)"):
             _gb = gonderilmis_barkodlar(ayarlar, pid) if st.toggle("Listeyi yükle (birkaç saniye sürer)", key=f"temizlik_tum_ac_{pid}") else []
             st.write(f"Bu pazara gönderilmiş **{len(_gb):,}** ürün var. Hepsinin stoğu 0 olur; sonra pazar yerinde silip yeni kurallarla yeniden gönderebilirsiniz.")
@@ -10011,7 +10091,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v56")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v58")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
