@@ -6213,6 +6213,9 @@ def urun_kat_uygun_mu(d, on_j, T, baslik, kat=None):
     _kel = set(re.findall(r"[a-z0-9]+", _kat_ad_norm(baslik))) | {w for t in T for w in (t,)}
     if kitap_kategorisi_mi(d, kat):
         return True  # kitap türü: tedarikçi kategorisi (Psikoloji, Felsefe…) başlıkta aranmaz
+    _yas_k = {"bebek", "cocuk"} & (d.get("tum") or set())
+    if _yas_k and not (_yas_k & (T | kat_belirtec(baslik))):
+        return False  # kategori yolu bebek/çocuk dalı ('Erkek Bebek > Giyim > Çorap') ama ürün bebek/çocuk ürünü değil → yetişkin ürünü bebek kategorisine gitmez
     try:
         _sert = bool(ayarlar.get("kat_sert_mod", True))
     except Exception:
@@ -10008,7 +10011,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v55")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v56")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
