@@ -6846,11 +6846,58 @@ def gonderilmis_barkodlar(ayar, pid):
 def pazar_excel_yetim_bul(ayar, pid, dosya):
     """Pazar yerinin 'Excel ile indir' dosyasından: pazarda STOKLU görünen ama sistemimizde stoklu olmayan ürünleri bulur.
     'dokunma' listesindeki tedarikçilerin ürünleri (Metentegre vb.) asla yetim sayılmaz. Dönüş: (DataFrame, kolon_adi_kod, kolon_adi_stok)."""
+    import zipfile
     ad = str(getattr(dosya, "name", "")).lower()
+    if ad.endswith(".zip"):  # N11 dışa aktarımı .zip olarak gelebilir: içindeki ilk xlsx/csv alınır
+        z = zipfile.ZipFile(dosya)
+        ic = [n for n in z.namelist() if n.lower().endswith((".xlsx", ".xlsm", ".csv", ".txt")) and not n.startswith("__MACOSX")]
+        if not ic:
+            raise ValueError("Zip içinde .xlsx/.csv dosyası bulunamadı: " + ", ".join(z.namelist()[:5]))
+        import io as _io
+        dosya = _io.BytesIO(z.read(ic[0]))
+        ad = ic[0].lower()
     if ad.endswith((".csv", ".txt")):
         raw = pd.read_csv(dosya, dtype=str, sep=None, engine="python", encoding="utf-8-sig")
     else:
-        raw = pd.read_excel(dosya, dtype=str)
+        try:
+            import openpyxl
+        except ImportError:
+            raise RuntimeError("Excel okumak için 'openpyxl' paketi gerekli: GitHub'daki requirements.txt dosyasına 'openpyxl' satırını ekleyin, uygulama yenilenince tekrar deneyin.")
+        wb = openpyxl.load_workbook(dosya, read_only=True, data_only=True)  # satır satır okur: 40 bin ürünlük dosya belleği doldurmaz
+        ws = wb.worksheets[0]
+        satir_it = ws.iter_rows(values_only=True)
+        baslik = None
+        for ilk in satir_it:
+            if ilk and any(str(x or "").strip() for x in ilk):
+                baslik = [str(x or "").strip() for x in ilk]
+                break
+        if not baslik:
+            raise ValueError("Excel dosyası boş görünüyor.")
+        _ad = lambda x: tr_norm(x).replace(" ", "")
+        _kod_ad = ["stokkodu", "stockcode", "saticistokkodu", "merchantsku", "sku", "barkod", "barcode"]
+        _stok_ad = ["stok", "stokadedi", "stokmiktari", "adet", "miktar", "quantity", "mevcutstok"]
+        def _ix(adlar):
+            for a_ in adlar:
+                for i, c in enumerate(baslik):
+                    if _ad(c) == a_:
+                        return i
+            for a_ in adlar:
+                for i, c in enumerate(baslik):
+                    if a_ in _ad(c):
+                        return i
+            return None
+        ik, isk = _ix(_kod_ad), _ix(_stok_ad)
+        if ik is None:
+            raise ValueError("Dosyada 'Stok Kodu' / 'Barkod' sütunu bulunamadı. Sütunlar: " + ", ".join(baslik[:15]))
+        kayit = []
+        for r_ in satir_it:
+            if not r_ or ik >= len(r_):
+                continue
+            kayit.append((r_[ik], r_[isk] if (isk is not None and isk < len(r_)) else None))
+        wb.close()
+        raw = pd.DataFrame({baslik[ik]: [("" if k is None else str(k)) for k, _ in kayit]})
+        if isk is not None:
+            raw[baslik[isk]] = [("0" if v is None else str(v)) for _, v in kayit]
     raw.columns = [str(c).strip() for c in raw.columns]
     def _bul(adaylar):
         for a_ in adaylar:
@@ -7427,7 +7474,7 @@ def kategori_esleme_editoru(pid):
         with st.expander("📥 Pazar yeri Excel'inden: pazarda stoklu görünen ama sistemde olmayan ürünleri bul ve 0'la"):
             st.caption(f"{PAZAR_AD.get(pid, pid)} satıcı panelinde ürün listesini **Excel ile indirin** ve buraya yükleyin. Pazarda stoğu olan ama sistemimizde stoklu görünmeyen ürünler listelenir. "
                        "'dokunma' listesindeki tedarikçilerin (Metentegre'deki Colezium vb.) ürünlerine dokunulmaz.")
-            _ex = st.file_uploader("Pazar yeri ürün listesi (xlsx / csv)", type=["xlsx", "xls", "csv", "txt"], key=f"yetim_ex_{pid}")
+            _ex = st.file_uploader("Pazar yeri ürün listesi (xlsx / csv)", type=["xlsx", "xlsm", "csv", "txt", "zip"], key=f"yetim_ex_{pid}")
             if _ex is not None and gen(st.button, "🔎 Dosyayı tara", key=f"yetim_ex_btn_{pid}"):
                 try:
                     st.session_state[f"yetim_ex_{pid}_sonuc"] = pazar_excel_yetim_bul(ayarlar, pid, _ex)
@@ -10091,7 +10138,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v58")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v59")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
