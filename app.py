@@ -6983,7 +6983,7 @@ def barkod_coz(metin):
     return sorted(set(bul)), yok
 
 
-def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None):
+def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None, kalici=True):
     """Verilen ürünlerin stoğunu pazar yerinde 0'lar ve kalıcı 'kategori temizliği' listesine ekler (otomatik senkron stoğu geri açmaz)."""
     if pid not in GUNCELLEYICI or not pazar_bagli(ayar, pid):
         raise RuntimeError("Pazar yeri bağlı değil.")
@@ -6993,7 +6993,7 @@ def yanlis_kategori_sifirla(ayar, pid, barkodlar, ilerleme=None):
     df = pd.DataFrame({"barkod": barkodlar, "stok": 0, "satis_fiyati": 0.0})
     ok, hata, loglar = GUNCELLEYICI[pid](ayar, df, ilerleme)
     log_yaz(PAZAR_AD.get(pid, pid), "OK" if hata == 0 else "KISMİ", f"Kategori temizliği: {len(barkodlar)} ürünün stoğu 0'landı: {ok} gönderildi, {hata} hata.")
-    if ok > 0:
+    if ok > 0 and kalici:  # kalici=False: yalnızca stok 0 gönder; ürün sonra tedarikçide yeniden stoklanırsa otomatik senkron açabilsin
         d = dict(ayar.get("pazar_kat_sifir") or {})
         d[pid] = sorted(set(map(str, d.get(pid) or [])) | set(barkodlar))
         ayar["pazar_kat_sifir"] = d
@@ -7516,7 +7516,7 @@ def kategori_esleme_editoru(pid):
                     _yn = int(st.number_input("Kaç ürünün stoğu 0'lansın? (önce 5–20 ile deneyin)", 1, len(_ydf), min(20, len(_ydf)), key=f"yetim_ex_n_{pid}"))
                     if st.checkbox("Listeyi kontrol ettim, bu ürünlerin pazardaki stoğunu 0'lamak istiyorum", key=f"yetim_ex_onay_{pid}") and gen(st.button, f"🧹 İlk {_yn} ürünün stoğunu 0'la", key=f"yetim_ex_sifir_{pid}"):
                         try:
-                            _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _ydf["Stok kodu"].head(_yn).tolist())
+                            _ok, _ht = yanlis_kategori_sifirla(ayarlar, pid, _ydf["Stok kodu"].head(_yn).tolist(), kalici=False)
                             st.success(f"{_ok} ürün gönderildi, {_ht} hata. Pazar yerinde 5-30 dk içinde işlenir.")
                         except Exception as e:
                             st.error(f"Hata: {e}")
@@ -10163,7 +10163,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v61")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v62")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
