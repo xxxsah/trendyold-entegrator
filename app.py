@@ -6928,18 +6928,31 @@ def pazar_excel_yetim_bul(ayar, pid, dosya):
             pass
     onek = str(pa_al(ayar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
     satirlar = []
+    ist = {"Dosyadaki satır": 0, "Pazarda stoklu": 0, "Sistemde stoklu (bilinen)": 0, "'dokunma' ile korunan": 0, "Sistemde hiç yok / stoksuz": 0}
+    _koruk = {str(b).strip() for b in d_.loc[koru, "barkod"].astype(str)}
+    _ornek = []
     for _, r in raw.iterrows():
         kod = str(r.get(kod_c) or "").strip()
         if not kod or kod.lower() == "nan":
             continue
-        ham = kod[len(onek):] if (onek and kod.startswith(onek)) else kod
-        if ham in bilinen or kod in bilinen:
-            continue
+        ist["Dosyadaki satır"] += 1
+        if len(_ornek) < 5:
+            _ornek.append(f"{kod} (stok {r.get(stok_c) if stok_c else '?'})")
         pst = _i(str(r.get(stok_c) or "0").replace(",", ".").split(".")[0]) if stok_c else None
         if stok_c and (pst or 0) <= 0:
             continue  # pazarda zaten stoğu yok
+        ist["Pazarda stoklu"] += 1
+        ham = kod[len(onek):] if (onek and kod.startswith(onek)) else kod
+        if ham in bilinen or kod in bilinen:
+            if ham in _koruk or kod in _koruk:
+                ist["'dokunma' ile korunan"] += 1
+            else:
+                ist["Sistemde stoklu (bilinen)"] += 1
+            continue
+        ist["Sistemde hiç yok / stoksuz"] += 1
         satirlar.append({"Stok kodu": ham, "Pazardaki stok": pst if stok_c else "?"})
-    return pd.DataFrame(satirlar, columns=["Stok kodu", "Pazardaki stok"]), kod_c, stok_c
+    ist["Örnek satırlar"] = "; ".join(_ornek)
+    return pd.DataFrame(satirlar, columns=["Stok kodu", "Pazardaki stok"]), kod_c, stok_c, ist
 
 
 def barkod_coz(metin):
@@ -7483,8 +7496,9 @@ def kategori_esleme_editoru(pid):
                     st.error(f"Hata: {e}")
             _yr = st.session_state.get(f"yetim_ex_{pid}_sonuc")
             if _yr:
-                _ydf, _kc, _sc = _yr
+                _ydf, _kc, _sc, _ist = _yr
                 st.write(f"Okunan sütunlar → kod: **{_kc}** · stok: **{_sc or 'bulunamadı (hepsi aday sayıldı)'}**")
+                st.caption(" · ".join(f"{k}: {v}" for k, v in _ist.items()))
                 st.info(f"Pazarda stoklu ama sistemimizde stoklu olmayan: **{len(_ydf):,}** ürün.")
                 if len(_ydf):
                     st.dataframe(_ydf.head(300), use_container_width=True, hide_index=True, height=260)
@@ -10138,7 +10152,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v59")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v60")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
