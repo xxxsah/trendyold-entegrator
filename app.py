@@ -4910,12 +4910,13 @@ def acil_kontrol_kenar():
     st.sidebar.markdown("---")
     with st.sidebar.expander("📜 Senkron geçmişi (kanıt)"):
         st.caption("Her tedarikçi senkronunun özeti: kaç ürün, kaçı stoklu, XML'deki ham stok örnekleri ve sonuç. Stoklar sıfırlanırsa nedenini bu kayıt gösterir.")
-        try:
-            with closing(baglan()) as c:
-                gecmis = pd.read_sql("SELECT zaman AS Zaman, tedarikci AS Tedarikçi, urun AS Ürün, stoklu AS Stoklu, toplam_stok AS 'Toplam stok', ornek AS 'XML stok örnekleri', sonuc AS Sonuç FROM senkron_ozet ORDER BY id DESC LIMIT 40", c)
-            st.dataframe(gecmis, hide_index=True)
-        except Exception as e:
-            st.caption(f"Kayıt okunamadı: {e}")
+        if st.checkbox("Tabloyu göster (açıkken her sayfa geçişi yavaşlar)", key="gecmis_goster"):
+            try:
+                with closing(baglan()) as c:
+                    gecmis = pd.read_sql("SELECT zaman AS Zaman, tedarikci AS Tedarikçi, urun AS Ürün, stoklu AS Stoklu, toplam_stok AS 'Toplam stok', ornek AS 'XML stok örnekleri', sonuc AS Sonuç FROM senkron_ozet ORDER BY id DESC LIMIT 40", c)
+                st.dataframe(gecmis, hide_index=True)
+            except Exception as e:
+                st.caption(f"Kayıt okunamadı: {e}")
     if ayarlar.get("acil_durdur"):
         st.sidebar.error("🚨 ACİL DURDURMA AÇIK")
         if gen(st.sidebar.button, "✅ Satışa geri aç", key="acil_kapat"):
@@ -10286,7 +10287,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v72")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v73")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
