@@ -10151,14 +10151,25 @@ def anasayfa():
     sip_yenile_bekle()
 
 
+class _Sure:
+    """Her rerun'da aşamaların süresini ölçer; sonuç kenar çubuğunda görünür (yavaşlığın nerede olduğunu gösterir)."""
+    def __init__(self):
+        self.t0 = time.time(); self.son = self.t0; self.liste = []
+    def isaret(self, ad):
+        n = time.time()
+        self.liste.append((ad, n - self.son)); self.son = n
+
+
 def main():
     global ayarlar
+    _sure = _Sure()
     db_olustur()
     if _yerel_ayar_bos() and bulut_yedek_ayari():
         _ok, _msj = bulut_yedek_geri_yukle()
         st.session_state["bulut_geri_msj"] = (_ok, _msj)
     arka_plan_baslat()
     ayarlar = ayar_oku()  # her çalışmada taze: arka plan ve diğer oturumlarla tutarlı
+    _sure.isaret("başlangıç+ayar")
     if st.session_state.get("bulut_geri_msj"):
         _ok, _msj = st.session_state["bulut_geri_msj"]
         (st.success if _ok else st.warning)(("♻️ " if _ok else "⚠️ ") + _msj)
@@ -10182,7 +10193,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v63")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v64")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
@@ -10203,8 +10214,11 @@ def main():
                     type="primary" if st.session_state["sayfa"] == sid else "secondary", on_click=git, args=(sid,))
     gen(st.sidebar.button, "⚙️ Ayarlar", key="nav_Ayarlar", type="primary" if st.session_state["sayfa"] == "Ayarlar" else "secondary", on_click=git, args=("Ayarlar",))
 
+    _sure.isaret("kenar çubuğu")
     acil_kontrol_kenar()
+    _sure.isaret("geçmiş paneli")
     guvenlik_paneli()
+    _sure.isaret("güvenlik paneli")
     sayfa = st.session_state["sayfa"]
     if sayfa == "Anasayfa":
         anasayfa()
@@ -10234,6 +10248,14 @@ def main():
         pid_, alt_ = sayfa.split(":", 1)
         if pid_ in PAZAR:
             {"siparis": pazar_siparis, "islemler": pazar_islemler, "ayar": pazar_ayar}.get(alt_, pazar_islemler)(pid_)
+    _sure.isaret("sayfa: " + str(sayfa))
+    try:
+        _onc = st.session_state.get("_sure_son")
+        if _onc:
+            st.sidebar.caption("⏱ Önceki yükleme: " + f"{sum(x[1] for x in _onc):.1f} sn — " + ", ".join(f"{a} {b:.1f}" for a, b in _onc if b >= 0.3))
+        st.session_state["_sure_son"] = list(_sure.liste)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
