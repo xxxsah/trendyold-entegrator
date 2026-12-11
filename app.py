@@ -4641,7 +4641,7 @@ def degisenleri_sec(ayar, pid, df, simdi=None):
     simdi = simdi or simdi_tr()
     snap = snapshot_oku(pid)
     tam_z = son_tam_zamani(pid)
-    if not snap or (tam_z is not None and (simdi - tam_z) > timedelta(hours=6)):
+    if not snap or (tam_z is not None and (simdi - tam_z) > timedelta(hours=12)):
         return oncelik_sirala(df), True, 0
     d = df.copy()
     k = d["barkod"].astype(str)
@@ -4958,6 +4958,8 @@ def tumunu_senkronla(oto=True, zorla=False):
                         pazara_gonder(ayar, pid_, urunleri_oku(), tam=None)
                     except Exception:
                         pass  # pazara_gonder zaten günlüğe yazdı
+                    _bellek_birak()
+                    time.sleep(20)  # pazarlar art arda değil, aralıklı gitsin: panel arayüzü ve bellek nefes alsın
         return sonuclar
     finally:
         _ARKA.pop("senkron", None)
@@ -10226,7 +10228,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v67")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v68")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
