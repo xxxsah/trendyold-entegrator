@@ -370,7 +370,11 @@ def _ayar_birlestir(ayar):
 _YOK = object()
 
 
+_AYAR_SURUM = _P("_AYAR_SURUM", lambda: [0])
+
+
 def ayar_yaz(ayar):
+    _AYAR_SURUM[0] += 1
     with KILIT:
         birlesik = _ayar_birlestir(ayar)
         if birlesik is not ayar:
@@ -8541,6 +8545,27 @@ def ptt_otomatik_panel(df):
             st.success(f"{gidecek:,} ürün doğrulanmış kategoriyle gidecek; {int(sn['Ürün'].sum()) - gidecek:,} ürün güvenilir eşleşme bulunamadığı için gönderilmeyecek.")
 
 
+_URETICI_ONB = _P("_URETICI_ONB", lambda: {"anahtar": None, "sonuc": None})
+
+
+def _uretici_onbellekli(uretici, pid, df, ayar):
+    """Pazar ürün listesini (61 bin ürünün kategori kontrolü + paket hazırlığı) her sayfa geçişinde baştan hesaplamamak için
+    ürün tablosu ve ayarlar değişmedikçe son sonucu kullanır. Bellek için yalnızca son pazarın sonucu tutulur."""
+    if pid == "ptt":  # kategori ağacı dosyada tutulup tarama sürdükçe değiştiği için önbelleklenmez
+        return uretici(df, ayar)
+    try:
+        h = int(pd.util.hash_pandas_object(df[["barkod", "stok", "satis_fiyati"]].astype(str), index=False).sum())
+        anahtar = (pid, len(df), h, _AYAR_SURUM[0])
+    except Exception:
+        return uretici(df, ayar)
+    if _URETICI_ONB["anahtar"] == anahtar and _URETICI_ONB["sonuc"] is not None:
+        liste, atlanan = _URETICI_ONB["sonuc"]
+        return list(liste), atlanan
+    sonuc = uretici(df, ayar)
+    _URETICI_ONB["anahtar"], _URETICI_ONB["sonuc"] = anahtar, sonuc
+    return sonuc
+
+
 def toplu_urun_paneli(pid):
     """Ürün OLUŞTURMA (N11, İdefix, Trendruum)."""
     ad = PAZAR_AD[pid]
@@ -8646,7 +8671,7 @@ def toplu_urun_paneli(pid):
             else:
                 df = df.head(1)
     try:
-        liste, atlanan = uretici(df, ayarlar)
+        liste, atlanan = _uretici_onbellekli(uretici, pid, df, ayarlar)
     except ValueError as e:
         st.error(str(e))
         return
@@ -10228,7 +10253,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v68")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v69")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
