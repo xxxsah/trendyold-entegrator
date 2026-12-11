@@ -4906,6 +4906,10 @@ def tumunu_senkronla(oto=True, zorla=False):
             except Exception as e:
                 log_yaz(ad, "HATA", e)
                 sonuclar.append((ad, False, str(e)))
+            try:
+                import gc; gc.collect()
+            except Exception:
+                pass
         kurtarildi = False
         if oto and not ayar.get("oto_stok_kurtarma", False):  # varsayılan KAPALI: tedarikçide gerçekten biten stoklar eski haline döndürülmesin
             try:
@@ -4942,7 +4946,7 @@ def senkron_dk_degeri(ayar):
 
 
 def arka_plan_dongusu():
-    time.sleep(30)
+    time.sleep(300)  # açılışta ilk 5 dk sayfalar rahat açılsın; senkron hemen başlayıp belleği/işlemciyi doldurmasın
     while True:
         dk = 10.0
         try:
@@ -10163,7 +10167,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v62")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v63")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
