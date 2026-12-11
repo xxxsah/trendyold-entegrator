@@ -15,6 +15,7 @@ import copy
 import json
 import math
 import os
+import sys
 import re
 import socket
 import sqlite3
@@ -10260,7 +10261,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v70")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v71")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
@@ -10325,28 +10326,49 @@ def _main_ic():
 
 
 def main():
-    """Hız teşhisi açıksa bu çalışmanın en yavaş fonksiyonlarını ölçüp kenar çubuğunda gösterir."""
+    """Hız teşhisi açıksa bu çalışmanın zamanını nerede harcadığını örnekleyerek ölçer (cProfile Streamlit Cloud'da çakışabildiği için
+    ayrı bir iş parçacığı ana iş parçacığının çağrı yığınını 20 ms'de bir okur)."""
     if not st.session_state.get("_prof_on"):
         return _main_ic()
-    import cProfile, pstats, io
-    pr = cProfile.Profile()
-    pr.enable()
+    hedef = threading.get_ident()
+    durdur = threading.Event()
+    sayac = {}
+    toplam = [0]
+
+    def _ornekle():
+        while not durdur.is_set():
+            try:
+                f = sys._current_frames().get(hedef)
+                gorulen = set()
+                ic = None
+                while f is not None:
+                    if f.f_code.co_filename.endswith("app.py"):
+                        ad = f.f_code.co_name
+                        if ic is None:
+                            ic = f"{ad}:{f.f_lineno}"
+                        if ad not in gorulen and ad not in ("main", "_main_ic", "<module>"):
+                            gorulen.add(ad)
+                            sayac[ad] = sayac.get(ad, 0) + 1
+                    f = f.f_back
+                toplam[0] += 1
+                if ic:
+                    sayac["@" + ic] = sayac.get("@" + ic, 0) + 1
+            except Exception:
+                pass
+            durdur.wait(0.02)
+
+    t = threading.Thread(target=_ornekle, daemon=True)
+    t.start()
     try:
         return _main_ic()
     finally:
-        pr.disable()
+        durdur.set()
         try:
-            b = io.StringIO()
-            ps = pstats.Stats(pr, stream=b)
-            ps.sort_stats("cumulative")
-            ps.print_stats(45)
-            satirlar = []
-            for l in b.getvalue().splitlines():
-                if "app.py" in l and "<module>" not in l and "main" not in l.split(":")[-1][:8]:
-                    p = l.split()
-                    if len(p) >= 6:
-                        satirlar.append(f"{p[3]} sn · {p[0]}x · {l.split('(')[-1].rstrip(')')}")
-            st.session_state["_prof_son"] = satirlar[:14]
+            t.join(1)
+            sira = sorted(sayac.items(), key=lambda x: -x[1])
+            kap = [f"≈{v * 0.02:.1f} sn  {k}" for k, v in sira if not k.startswith("@")][:10]
+            ic_ = [f"≈{v * 0.02:.1f} sn  {k[1:]}" for k, v in sira if k.startswith("@")][:6]
+            st.session_state["_prof_son"] = ["Fonksiyon (içindeki her şey dahil):"] + kap + ["", "Tam o sırada çalışan satırlar:"] + ic_
         except Exception:
             pass
 
