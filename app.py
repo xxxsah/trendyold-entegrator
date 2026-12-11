@@ -10193,7 +10193,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v64")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v65")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
@@ -10254,6 +10254,13 @@ def main():
         if _onc:
             st.sidebar.caption("⏱ Önceki yükleme: " + f"{sum(x[1] for x in _onc):.1f} sn — " + ", ".join(f"{a} {b:.1f}" for a, b in _onc if b >= 0.3))
         st.session_state["_sure_son"] = list(_sure.liste)
+        try:
+            _mb = lambda p: (os.path.getsize(p) / 1048576) if os.path.exists(p) else 0.0
+            with closing(baglan()) as _c:
+                _n = {t: _c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("urunler", "senkron_log", "senkron_ozet", "durum_kv")}
+            st.sidebar.caption(f"💾 DB {_mb(DB_DOSYA):.0f} MB, WAL {_mb(str(DB_DOSYA) + '-wal'):.0f} MB · kayıt: " + ", ".join(f"{k} {v:,}" for k, v in _n.items()))
+        except Exception:
+            pass
     except Exception:
         pass
 
