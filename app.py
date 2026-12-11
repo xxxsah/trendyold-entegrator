@@ -436,9 +436,33 @@ def pazar_bagli(ayar, pid):
 # --------------------------------------------------------------------------
 # Veritabanı
 # --------------------------------------------------------------------------
+class _PaylasimliBaglanti(sqlite3.Connection):
+    """İş parçacığı başına bir kez açılıp yeniden kullanılan bağlantı. Streamlit Cloud'un yavaş diskinde her sorgu için
+    bağlantı açıp WAL ayarlamak her sayfa yüklemesinde saniyeler tutuyordu. close() yalnızca bitmemiş işlemi geri alır."""
+    def close(self):
+        try:
+            if self.in_transaction:
+                self.rollback()
+        except Exception:
+            pass
+
+
+_BAGLANTI_YEREL = threading.local()
+
+
 def baglan():
-    conn = sqlite3.connect(DB_DOSYA, timeout=30)
+    c = getattr(_BAGLANTI_YEREL, "c", None)
+    yol = str(DB_DOSYA)
+    if c is not None and getattr(_BAGLANTI_YEREL, "yol", None) == yol:
+        try:
+            c.execute("SELECT 1")
+            return c
+        except Exception:
+            pass
+    conn = sqlite3.connect(yol, timeout=30, factory=_PaylasimliBaglanti)
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    _BAGLANTI_YEREL.c, _BAGLANTI_YEREL.yol = conn, yol
     return conn
 
 
@@ -10189,14 +10213,15 @@ def anasayfa():
 
 
 def _sure_yaz(_sure):
-    """Ölçülen süreleri ve veritabanı boyutunu kaydeder (bir sonraki yüklemede kenar çubuğunda görünür)."""
+    """Ölçülen süreleri kaydeder; veritabanı boyutu/satır sayıları en fazla 10 dakikada bir sorgulanır (ağır sorgu olmasın)."""
     try:
         st.session_state["_sure_son"] = list(_sure.liste)
-        st.session_state["_db_son"] = None
-        _mb = lambda p: (os.path.getsize(p) / 1048576) if os.path.exists(p) else 0.0
-        with closing(baglan()) as _c:
-            _n = {t: _c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("urunler", "senkron_log", "senkron_ozet", "durum_kv")}
-        st.session_state["_db_son"] = f"💾 DB {_mb(DB_DOSYA):.0f} MB, WAL {_mb(str(DB_DOSYA) + '-wal'):.0f} MB · kayıt: " + ", ".join(f"{k} {v:,}" for k, v in _n.items())
+        if time.time() - st.session_state.get("_db_zaman", 0) > 600:
+            st.session_state["_db_zaman"] = time.time()
+            _mb = lambda p: (os.path.getsize(p) / 1048576) if os.path.exists(p) else 0.0
+            with closing(baglan()) as _c:
+                _n = {t: _c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("urunler", "senkron_log", "senkron_ozet", "durum_kv")}
+            st.session_state["_db_son"] = f"💾 DB {_mb(DB_DOSYA):.0f} MB, WAL {_mb(str(DB_DOSYA) + '-wal'):.0f} MB · kayıt: " + ", ".join(f"{k} {v:,}" for k, v in _n.items())
     except Exception:
         pass
 
@@ -10261,7 +10286,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v71")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v72")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
