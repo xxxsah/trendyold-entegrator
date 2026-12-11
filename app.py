@@ -7393,6 +7393,9 @@ def kategori_tani(pid, barkod):
     return out
 
 
+_KAT_ADET_ONB = _P("_KAT_ADET_ONB", lambda: {"imza": None, "adet": None})
+
+
 def kategori_esleme_editoru(pid):
     pa = pa_al(ayarlar, pid)
     df = urunleri_oku()
@@ -7400,8 +7403,13 @@ def kategori_esleme_editoru(pid):
         st.caption("Kategori eşleştirmesi için önce tedarikçi senkronizasyonu yapın.")
         return
     mevcut = pa.get("kategori_eslesme") or {}
-    ana = df["kategori"].dropna().astype(str).map(lambda k: k.split(">>>")[0].strip())
-    adet = ana[ana != ""].value_counts()
+    _imza_k = _urun_imzasi()
+    if imza_ok := (_imza_k is not None and _KAT_ADET_ONB["imza"] == _imza_k):
+        adet = _KAT_ADET_ONB["adet"]
+    else:
+        ana = df["kategori"].dropna().astype(str).str.split(">>>", n=1, regex=False).str[0].str.strip()
+        adet = ana[ana != ""].value_counts()
+        _KAT_ADET_ONB["imza"], _KAT_ADET_ONB["adet"] = _imza_k, adet
     st.caption(f"{len(adet)} farklı tedarikçi kategorisi var; eşleşmemiş ürünler (varsayılan kapalıyken) gönderilmez.")
     if pa.get("varsayilan_kategori_kullan"):
         st.error("⚠️ 'Eşleşmesi olmayan ürünleri de varsayılan kategoriye koy' AÇIK: ID'si girilmemiş her kategori "
@@ -10287,7 +10295,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v73")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v74")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
