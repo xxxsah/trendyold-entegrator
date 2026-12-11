@@ -10202,6 +10202,13 @@ def _sure_yaz(_sure):
 
 def _sure_goster():
     try:
+        st.sidebar.checkbox("🔬 Hız teşhisi (yalnızca yavaşlık aranırken açın)", key="_prof_on")
+        if st.session_state.get("_prof_on") and st.session_state.get("_prof_son"):
+            with st.sidebar.expander("En yavaş fonksiyonlar (önceki yükleme)", expanded=True):
+                st.code("\n".join(st.session_state["_prof_son"]), language=None)
+    except Exception:
+        pass
+    try:
         _onc = st.session_state.get("_sure_son")
         if _onc:
             st.sidebar.caption("⏱ Önceki yükleme: " + f"{sum(x[1] for x in _onc):.1f} sn — " + ", ".join(f"{a} {b:.1f}" for a, b in _onc if b >= 0.3))
@@ -10220,7 +10227,7 @@ class _Sure:
         self.liste.append((ad, n - self.son)); self.son = n
 
 
-def main():
+def _main_ic():
     global ayarlar
     _sure = _Sure()
     db_olustur()
@@ -10253,7 +10260,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v69")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v70")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
@@ -10315,6 +10322,33 @@ def main():
         _sure_yaz(_sure)
         if sayfa in ("Urunler", "Anasayfa"):
             _bellek_birak()
+
+
+def main():
+    """Hız teşhisi açıksa bu çalışmanın en yavaş fonksiyonlarını ölçüp kenar çubuğunda gösterir."""
+    if not st.session_state.get("_prof_on"):
+        return _main_ic()
+    import cProfile, pstats, io
+    pr = cProfile.Profile()
+    pr.enable()
+    try:
+        return _main_ic()
+    finally:
+        pr.disable()
+        try:
+            b = io.StringIO()
+            ps = pstats.Stats(pr, stream=b)
+            ps.sort_stats("cumulative")
+            ps.print_stats(45)
+            satirlar = []
+            for l in b.getvalue().splitlines():
+                if "app.py" in l and "<module>" not in l and "main" not in l.split(":")[-1][:8]:
+                    p = l.split()
+                    if len(p) >= 6:
+                        satirlar.append(f"{p[3]} sn · {p[0]}x · {l.split('(')[-1].rstrip(')')}")
+            st.session_state["_prof_son"] = satirlar[:14]
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
