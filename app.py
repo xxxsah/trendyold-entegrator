@@ -4905,6 +4905,17 @@ def acil_kontrol_kenar():
                 st.rerun()
 
 
+def _bellek_birak():
+    """Büyük XML/ürün tabloları serbest bırakıldıktan sonra belleği işletim sistemine geri verir (Streamlit Cloud bellek sınırı için)."""
+    try:
+        import gc
+        gc.collect()
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 def tumunu_senkronla(oto=True, zorla=False):
     if not SENKRON_KILIDI.acquire(blocking=False):
         return [("Sistem", False, "Başka bir senkronizasyon zaten çalışıyor.")]
@@ -4920,10 +4931,7 @@ def tumunu_senkronla(oto=True, zorla=False):
             except Exception as e:
                 log_yaz(ad, "HATA", e)
                 sonuclar.append((ad, False, str(e)))
-            try:
-                import gc; gc.collect()
-            except Exception:
-                pass
+            _bellek_birak()
         kurtarildi = False
         if oto and not ayar.get("oto_stok_kurtarma", False):  # varsayılan KAPALI: tedarikçide gerçekten biten stoklar eski haline döndürülmesin
             try:
@@ -4953,6 +4961,7 @@ def tumunu_senkronla(oto=True, zorla=False):
         return sonuclar
     finally:
         _ARKA.pop("senkron", None)
+        _bellek_birak()
         SENKRON_KILIDI.release()
 
 
@@ -10217,7 +10226,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v66")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v67")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
@@ -10277,6 +10286,8 @@ def main():
     finally:
         _sure.isaret("sayfa: " + str(sayfa))
         _sure_yaz(_sure)
+        if sayfa in ("Urunler", "Anasayfa"):
+            _bellek_birak()
 
 
 if __name__ == "__main__":
