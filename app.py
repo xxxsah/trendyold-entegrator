@@ -10151,6 +10151,30 @@ def anasayfa():
     sip_yenile_bekle()
 
 
+def _sure_yaz(_sure):
+    """Ölçülen süreleri ve veritabanı boyutunu kaydeder (bir sonraki yüklemede kenar çubuğunda görünür)."""
+    try:
+        st.session_state["_sure_son"] = list(_sure.liste)
+        st.session_state["_db_son"] = None
+        _mb = lambda p: (os.path.getsize(p) / 1048576) if os.path.exists(p) else 0.0
+        with closing(baglan()) as _c:
+            _n = {t: _c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("urunler", "senkron_log", "senkron_ozet", "durum_kv")}
+        st.session_state["_db_son"] = f"💾 DB {_mb(DB_DOSYA):.0f} MB, WAL {_mb(str(DB_DOSYA) + '-wal'):.0f} MB · kayıt: " + ", ".join(f"{k} {v:,}" for k, v in _n.items())
+    except Exception:
+        pass
+
+
+def _sure_goster():
+    try:
+        _onc = st.session_state.get("_sure_son")
+        if _onc:
+            st.sidebar.caption("⏱ Önceki yükleme: " + f"{sum(x[1] for x in _onc):.1f} sn — " + ", ".join(f"{a} {b:.1f}" for a, b in _onc if b >= 0.3))
+        if st.session_state.get("_db_son"):
+            st.sidebar.caption(st.session_state["_db_son"])
+    except Exception:
+        pass
+
+
 class _Sure:
     """Her rerun'da aşamaların süresini ölçer; sonuç kenar çubuğunda görünür (yavaşlığın nerede olduğunu gösterir)."""
     def __init__(self):
@@ -10193,7 +10217,7 @@ def main():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v65")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v66")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
@@ -10214,55 +10238,45 @@ def main():
                     type="primary" if st.session_state["sayfa"] == sid else "secondary", on_click=git, args=(sid,))
     gen(st.sidebar.button, "⚙️ Ayarlar", key="nav_Ayarlar", type="primary" if st.session_state["sayfa"] == "Ayarlar" else "secondary", on_click=git, args=("Ayarlar",))
 
+    _sure_goster()
     _sure.isaret("kenar çubuğu")
     acil_kontrol_kenar()
     _sure.isaret("geçmiş paneli")
     guvenlik_paneli()
     _sure.isaret("güvenlik paneli")
     sayfa = st.session_state["sayfa"]
-    if sayfa == "Anasayfa":
-        anasayfa()
-    elif sayfa == "Bildirim":
-        st.title("🔔 Bildirimler")
-        gunluk_sayfasi()
-    elif sayfa == "Urunler":
-        urunler_sayfasi()
-    elif sayfa == "Kritik":
-        st.title("🔄 Oto Kritik Stok")
-        st.caption("Bu eşik, her tedarikçi senkronizasyonunda uygulanır: stok eşiğe eşit ya da eşiğin altındaysa 0 gönderilir (ör. eşik 3 ise 3 adet de 0 gider).")
-        esik = st.number_input("Kritik stok eşiği:", 0, 50, _i(ayarlar.get("kritik_esik")))
-        if int(esik) != _i(ayarlar.get("kritik_esik")):
-            ayarlar["kritik_esik"] = int(esik)
-            ayar_yaz(ayarlar)
-            st.rerun()
-    elif sayfa == "Ayarlar":
-        st.title("⚙️ Ayarlar")
-        t1, t2, t3 = st.tabs(["Tedarikçiler & XML", "Genel & Yedek", "Senkron Günlüğü"])
-        with t1:
-            tedarikci_sayfasi()
-        with t2:
-            genel_ayarlar(sifre)
-        with t3:
-            gunluk_sayfasi()
-    elif ":" in sayfa:
-        pid_, alt_ = sayfa.split(":", 1)
-        if pid_ in PAZAR:
-            {"siparis": pazar_siparis, "islemler": pazar_islemler, "ayar": pazar_ayar}.get(alt_, pazar_islemler)(pid_)
-    _sure.isaret("sayfa: " + str(sayfa))
     try:
-        _onc = st.session_state.get("_sure_son")
-        if _onc:
-            st.sidebar.caption("⏱ Önceki yükleme: " + f"{sum(x[1] for x in _onc):.1f} sn — " + ", ".join(f"{a} {b:.1f}" for a, b in _onc if b >= 0.3))
-        st.session_state["_sure_son"] = list(_sure.liste)
-        try:
-            _mb = lambda p: (os.path.getsize(p) / 1048576) if os.path.exists(p) else 0.0
-            with closing(baglan()) as _c:
-                _n = {t: _c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("urunler", "senkron_log", "senkron_ozet", "durum_kv")}
-            st.sidebar.caption(f"💾 DB {_mb(DB_DOSYA):.0f} MB, WAL {_mb(str(DB_DOSYA) + '-wal'):.0f} MB · kayıt: " + ", ".join(f"{k} {v:,}" for k, v in _n.items()))
-        except Exception:
-            pass
-    except Exception:
-        pass
+        if sayfa == "Anasayfa":
+            anasayfa()
+        elif sayfa == "Bildirim":
+            st.title("🔔 Bildirimler")
+            gunluk_sayfasi()
+        elif sayfa == "Urunler":
+            urunler_sayfasi()
+        elif sayfa == "Kritik":
+            st.title("🔄 Oto Kritik Stok")
+            st.caption("Bu eşik, her tedarikçi senkronizasyonunda uygulanır: stok eşiğe eşit ya da eşiğin altındaysa 0 gönderilir (ör. eşik 3 ise 3 adet de 0 gider).")
+            esik = st.number_input("Kritik stok eşiği:", 0, 50, _i(ayarlar.get("kritik_esik")))
+            if int(esik) != _i(ayarlar.get("kritik_esik")):
+                ayarlar["kritik_esik"] = int(esik)
+                ayar_yaz(ayarlar)
+                st.rerun()
+        elif sayfa == "Ayarlar":
+            st.title("⚙️ Ayarlar")
+            t1, t2, t3 = st.tabs(["Tedarikçiler & XML", "Genel & Yedek", "Senkron Günlüğü"])
+            with t1:
+                tedarikci_sayfasi()
+            with t2:
+                genel_ayarlar(sifre)
+            with t3:
+                gunluk_sayfasi()
+        elif ":" in sayfa:
+            pid_, alt_ = sayfa.split(":", 1)
+            if pid_ in PAZAR:
+                {"siparis": pazar_siparis, "islemler": pazar_islemler, "ayar": pazar_ayar}.get(alt_, pazar_islemler)(pid_)
+    finally:
+        _sure.isaret("sayfa: " + str(sayfa))
+        _sure_yaz(_sure)
 
 
 if __name__ == "__main__":
