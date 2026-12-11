@@ -4688,7 +4688,20 @@ def snapshot_guncelle(pid, df_gonder, baslangic, tam_tur, hata):
     return len(satirlar)
 
 
+_ARKA = _P("_ARKA_DURUM", dict)
+
+
 def pazara_gonder(ayar, pid, df, ilerleme=None, tam=True):
+    """Arka plan durumunu (kenar çubuğunda görünür) işaretleyip asıl gönderimi çalıştırır."""
+    _ad = PAZAR_AD.get(pid, pid)
+    _ARKA["g:" + str(pid)] = f"{_ad}'e gönderim ({len(df):,} ürün) · başladı {simdi_tr().strftime('%H:%M')}"
+    try:
+        return _pazara_gonder_ic(ayar, pid, df, ilerleme, tam)
+    finally:
+        _ARKA.pop("g:" + str(pid), None)
+
+
+def _pazara_gonder_ic(ayar, pid, df, ilerleme=None, tam=True):
     """Stok + fiyat gönderir. Dönüş: (başarılı, hatalı, özet_metin)."""
     ad = PAZAR_AD.get(pid, pid)
     try:
@@ -4899,6 +4912,7 @@ def tumunu_senkronla(oto=True, zorla=False):
         ayar = ayar_oku()
         sonuclar = []
         for ad, bilgi in ayar["tedarikciler"].items():
+            _ARKA["senkron"] = f"Tedarikçi senkronu: {ad} · {simdi_tr().strftime('%H:%M')}"
             try:
                 n = tedarikci_senkron(ad, bilgi, _i(ayar.get("kritik_esik")), stok_ust_degeri(ayar), zorla=zorla)
                 log_yaz(ad, "OK", f"{n} ürün güncellendi")
@@ -4938,6 +4952,7 @@ def tumunu_senkronla(oto=True, zorla=False):
                         pass  # pazara_gonder zaten günlüğe yazdı
         return sonuclar
     finally:
+        _ARKA.pop("senkron", None)
         SENKRON_KILIDI.release()
 
 
@@ -10168,6 +10183,8 @@ def main():
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
     st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v63")
+    for _m in list(_ARKA.values()):
+        st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
