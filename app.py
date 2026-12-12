@@ -436,33 +436,18 @@ def pazar_bagli(ayar, pid):
 # --------------------------------------------------------------------------
 # Veritabanı
 # --------------------------------------------------------------------------
-class _PaylasimliBaglanti(sqlite3.Connection):
-    """İş parçacığı başına bir kez açılıp yeniden kullanılan bağlantı. Streamlit Cloud'un yavaş diskinde her sorgu için
-    bağlantı açıp WAL ayarlamak her sayfa yüklemesinde saniyeler tutuyordu. close() yalnızca bitmemiş işlemi geri alır."""
-    def close(self):
-        try:
-            if self.in_transaction:
-                self.rollback()
-        except Exception:
-            pass
-
-
-_BAGLANTI_YEREL = threading.local()
+_WAL_HAZIR = _P("_WAL_HAZIR", lambda: {"yol": None})
 
 
 def baglan():
-    c = getattr(_BAGLANTI_YEREL, "c", None)
+    """Her çağrıda yeni, bağımsız bir bağlantı (iç içe kullanımda biri diğerinin yarım işlemini geri almasın; uzun ömürlü bağlantı WAL'ı şişirmesin).
+    WAL ayarı veritabanı dosyasında kalıcıdır; yalnızca süreç başına bir kez yapılır (her seferinde yapmak yavaş diskte pahalıydı)."""
     yol = str(DB_DOSYA)
-    if c is not None and getattr(_BAGLANTI_YEREL, "yol", None) == yol:
-        try:
-            c.execute("SELECT 1")
-            return c
-        except Exception:
-            pass
-    conn = sqlite3.connect(yol, timeout=30, factory=_PaylasimliBaglanti)
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn = sqlite3.connect(yol, timeout=30)
+    if _WAL_HAZIR["yol"] != yol:
+        conn.execute("PRAGMA journal_mode=WAL")
+        _WAL_HAZIR["yol"] = yol
     conn.execute("PRAGMA synchronous=NORMAL")
-    _BAGLANTI_YEREL.c, _BAGLANTI_YEREL.yol = conn, yol
     return conn
 
 
@@ -5053,6 +5038,11 @@ def arka_plan_dongusu():
                 log_yaz("Sistem", "HATA", f"Sipariş stok kontrolü: {e}")
         except Exception:
             pass
+        try:
+            with closing(baglan()) as _c:
+                _c.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # WAL şişmesin
+        except Exception:
+            pass
         time.sleep(dk * 60)
 
 
@@ -8852,10 +8842,18 @@ def toplu_urun_paneli(pid):
                 st.info("N11 ürünleri hemen oluşturmaz. Birkaç dakika bekleyip aşağıdaki 'N11 görev sonucu' bölümünden sonucu getirin; reddedilen ürünlerin nedeni orada özetlenir.")
 
 
+_POZET_ONB = _P("_POZET_ONB", dict)
+
+
 def pazar_ozet(pid):
     """Sistem kayitlarina gore pazar yeri ozeti (pazar yerinin canli sayimi degildir)."""
-    with closing(baglan()) as c:
-        d = pd.read_sql("SELECT barkod, durum, zaman FROM pazar_durum WHERE pazar=?", c, params=(pid,))
+    _o = _POZET_ONB.get(pid)
+    if _o is not None and time.time() - _o[0] < 60:
+        d = _o[1]  # gönderim sürerken kayıtlar sürekli yazılır; yüz binlerce satırı her tıklamada değil en fazla dakikada bir oku
+    else:
+        with closing(baglan()) as c:
+            d = pd.read_sql("SELECT barkod, durum, zaman FROM pazar_durum WHERE pazar=?", c, params=(pid,))
+        _POZET_ONB[pid] = (time.time(), d)
     if d.empty:
         st.caption("Bu pazar yerine henüz ürün gönderilmedi; gönderimden sonra burada durum özeti çıkacak.")
         return
@@ -10190,7 +10188,7 @@ def pazar_ozet_tablosu(df):
     st.caption("Bu rakamlar panelin KENDİ kayıtlarıdır (başarıyla iletilen ürünler); pazar yerinin canlı sayısı değildir. "
                "Onay/ret bekleyenler pazar yerinde farklı görünebilir.")
     esik = _i(ayarlar.get("kritik_esik")) or 3
-    imza = _urun_imzasi()
+    imza = (_urun_tablo_imzasi(), int(time.time() // 90))  # gönderim kayıtları sürekli değişir; en fazla 90 sn'de bir yeniden hesapla
     if imza is not None and _OZET_ONB["imza"] == imza and _OZET_ONB["esik"] == esik and _OZET_ONB["tablo"] is not None:
         tablo = _OZET_ONB["tablo"]
     else:
@@ -10352,7 +10350,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v77")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v78")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
