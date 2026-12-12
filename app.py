@@ -3155,6 +3155,19 @@ def ptt_yanit_kontrol(r):
     return ok, mesaj
 
 
+def _ptt_istek(method, url, ayar, **kw):
+    """PTT hız sınırı (429 / Cloudflare 'Just a moment'): 60 s, 120 s, 180 s bekleyip yeniden dener (her denemede yeni X-Correlation-Id).
+    Hâlâ 429 ise son yanıtı döndürür; çağıran 'HIZ_LIMITI' ile gönderimi hatasız durdurur."""
+    r = None
+    for bekle in (0, 60, 120, 180):
+        if bekle:
+            time.sleep(bekle)
+        r = http(method, url, headers=ptt_header(ayar), tries=1, **kw)
+        if r.status_code != 429:
+            return r
+    return r
+
+
 def ptt_guncelle(ayar, df, ilerleme=None):
     """PTT 'Fiyat Stok Güncelle': POST /products/stock-prices (en çok 1000 ürün/istek; aynı istek 5 dk içinde
     tekrar gönderilemez; aynı barkod bir istekte tek kez; KDV dahil fiyat 1'den büyük olmalı)."""
@@ -3182,14 +3195,16 @@ def ptt_guncelle(ayar, df, ilerleme=None):
 
     def gonder(grup):
         # tries=1: PTT aynı isteğin 5 dk içinde tekrarını reddeder; otomatik yeniden deneme anlamsız
-        r = http("POST", f"{PTT_BASE}/products/stock-prices", json={"items": grup}, headers=ptt_header(ayar), timeout=60, tries=1)
+        r = _ptt_istek("POST", f"{PTT_BASE}/products/stock-prices", ayar, json={"items": grup}, timeout=60)
+        if r.status_code == 429:
+            return False, "HIZ_LIMITI PTT istek sınırı (429); biraz bekleyip yeniden denenecek."
         tid = ptt_tracking_id(r)
         if tid:
             izler.append(tid)
         ok, ek = ptt_yanit_kontrol(r)
         return ok, yanit_ozet(r) + ek + (f" | trackingId: {tid}" if tid else "")
 
-    ok_k, hata_k, loglar = paketle(kayit, 500, gonder, ilerleme, "PTT")
+    ok_k, hata_k, loglar = paketle(kayit, 500, gonder, ilerleme, "PTT", bekle=3.0)
     try:
         ptt_takip_kaydet(ayar, izler)
     except Exception:
@@ -3287,14 +3302,16 @@ def ptt_urun_gonder(ayar, liste, ilerleme=None):
     izler = []
 
     def gonder(grup):
-        r = http("POST", f"{PTT_BASE}/{PTT_URUN_YOLU}", json={"items": grup}, headers=ptt_header(ayar), timeout=60, tries=2)
+        r = _ptt_istek("POST", f"{PTT_BASE}/{PTT_URUN_YOLU}", ayar, json={"items": grup}, timeout=60)
+        if r.status_code == 429:
+            return False, "HIZ_LIMITI PTT istek sınırı (429); biraz bekleyip yeniden denenecek."
         tid = ptt_tracking_id(r)
         if tid:
             izler.append(tid)
         ok, ek = ptt_yanit_kontrol(r)
         return ok, yanit_ozet(r) + ek + (f" | trackingId: {tid}" if tid else "")
 
-    ok_k, hata_k, loglar = paketle(kayit, 25, gonder, ilerleme, "PTT", durdur=3)
+    ok_k, hata_k, loglar = paketle(kayit, 25, gonder, ilerleme, "PTT", durdur=3, bekle=2.5)
     try:
         ptt_takip_kaydet(ayar, izler)
     except Exception:
@@ -10399,7 +10416,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v82")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v83")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
