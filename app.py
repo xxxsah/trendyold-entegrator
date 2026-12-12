@@ -497,6 +497,11 @@ def db_olustur():
             id INTEGER PRIMARY KEY AUTOINCREMENT, zaman TEXT, tedarikci TEXT, urun INTEGER, stoklu INTEGER,
             toplam_stok INTEGER, ornek TEXT, sonuc TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS durum_kv (anahtar TEXT PRIMARY KEY, deger TEXT)""")
+        # ürün tablosunun sürüm sayacı: yalnızca 'urunler' değişince artar (gönderim kayıtları/günlük yazılınca ürünler baştan okunmasın)
+        c.execute("CREATE TABLE IF NOT EXISTS urun_surum (id INTEGER PRIMARY KEY, v INTEGER)")
+        c.execute("INSERT OR IGNORE INTO urun_surum (id, v) VALUES (1, 0)")
+        for _tr, _ev in (("tr_urun_i", "INSERT"), ("tr_urun_u", "UPDATE"), ("tr_urun_d", "DELETE")):
+            c.execute(f"CREATE TRIGGER IF NOT EXISTS {_tr} AFTER {_ev} ON urunler BEGIN UPDATE urun_surum SET v = v + 1 WHERE id = 1; END")
         c.execute("""CREATE TABLE IF NOT EXISTS siparis_goruldu (
             pazar TEXT, siparis TEXT, zaman TEXT, PRIMARY KEY (pazar, siparis))""")
         c.commit()
@@ -598,10 +603,23 @@ def _urun_imzasi():
         return None
 
 
+def _urun_tablo_imzasi():
+    """Yalnızca ürün tablosundaki değişimi izleyen imza (tetikleyiciyle artan sayaç). Pazara gönderim kayıtları, günlük ve ayar
+    yazımları veritabanı dosyasını sürekli değiştirdiği için dosya imzası ürünleri her sayfada baştan okutuyordu."""
+    try:
+        with closing(baglan()) as c:
+            r = c.execute("SELECT v FROM urun_surum WHERE id = 1").fetchone()
+        if r is not None:
+            return ("v", int(r[0]), os.stat(DB_DOSYA).st_ino)
+    except Exception:
+        pass
+    return _urun_imzasi()
+
+
 def urunleri_oku():
     """Ürün tablosunu okur. Her sayfa geçişinde 65 bin satırı baştan okumamak için dosya imzasına göre önbellekler;
     çağıran her seferinde KOPYA alır (kendi üzerinde değişiklik yapabilir)."""
-    imza = _urun_imzasi()
+    imza = _urun_tablo_imzasi()
     with _URUN_KILIT:
         if imza is not None and _URUN_ONB["imza"] == imza and _URUN_ONB["df"] is not None:
             return _URUN_ONB["df"].copy()
@@ -1357,8 +1375,8 @@ _SAGLIK_ONB = _P("_SAGLIK_ONB", lambda: {"imza": None, "v": None})
 
 
 def stok_saglik():
-    """(toplam urun, stoklu urun, yedekte stoklu urun) — dosya imzası değişmedikçe önbellekten."""
-    imza = _urun_imzasi()
+    """(toplam urun, stoklu urun, yedekte stoklu urun) — ürün tablosu değişmedikçe önbellekten."""
+    imza = _urun_tablo_imzasi()
     if imza is not None and _SAGLIK_ONB["imza"] == imza:
         return _SAGLIK_ONB["v"]
     v = _stok_saglik_oku()
@@ -7421,7 +7439,7 @@ def kategori_esleme_editoru(pid):
         st.caption("Kategori eşleştirmesi için önce tedarikçi senkronizasyonu yapın.")
         return
     mevcut = pa.get("kategori_eslesme") or {}
-    _imza_k = _urun_imzasi()
+    _imza_k = _urun_tablo_imzasi()
     if imza_ok := (_imza_k is not None and _KAT_ADET_ONB["imza"] == _imza_k):
         adet = _KAT_ADET_ONB["adet"]
     else:
@@ -9486,7 +9504,7 @@ def ana_siparis_kutulari():
     veri = ana_siparisleri_yukle(zorla)
     stok_harita = {}
     try:
-        _im = _urun_imzasi()
+        _im = _urun_tablo_imzasi()
         _c = _ANA_ONB.get("c")
         if _c is not None and _im is not None and _c[0] == _im and _SIP_TED:
             stok_harita = _c[1]  # ürün tablosu değişmediyse 87 bin satırı her tıklamada yeniden gruplama
@@ -10331,7 +10349,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v75")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v76")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
