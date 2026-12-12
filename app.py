@@ -2001,9 +2001,34 @@ def _n11_n(x):
     return tr_norm(x).translate(str.maketrans("ğçşöüı", "gcsoui"))
 
 
+_N11_NV = _P("_N11_NV", dict)  # id(özellik) -> (özellik, hazır eşleştirme tabloları)
+
+
+def _n11_oz_hazirla(oz):
+    """Bir özelliğin değer listesini (yüzlerce/binlerce) BİR kez normalleştirir; ürün başına yeniden hesaplanmaz (55 bin ürün x binlerce değer saatler sürüyordu)."""
+    o = _N11_NV.get(id(oz))
+    if o is not None and o[0] is oz:
+        return o[1]
+    tek, cok, notr_vid = {}, [], None
+    for vad, vid in n11_degerler(oz):
+        nv = _n11_n(vad).strip()
+        if notr_vid is None and nv in N11_NOTR:
+            notr_vid = vid
+        if len(nv) < 3:
+            continue
+        if any(ch.isspace() for ch in nv):
+            cok.append((nv, f" {nv} ", len(nv), vid))
+        else:
+            tek.setdefault(nv, []).append((len(nv), vid))
+    veri = (bool(tek or cok or notr_vid is not None), tek, cok, notr_vid)
+    _N11_NV[id(oz)] = (oz, veri)
+    return veri
+
+
 def n11_ozellik_sec(zorunlu, baslik, notr_kullan=True):
     """Ürün başlığından kategorinin zorunlu özelliklerini doldurur. Dönüş: (özellik_listesi, eksik_özellik_adları)."""
     b = " " + _n11_n(baslik) + " "
+    kelimeler = set(b.split())
     atr, eksik = [], []
     for oz in zorunlu:
         aid = oz.get("attributeId")
@@ -2011,8 +2036,14 @@ def n11_ozellik_sec(zorunlu, baslik, notr_kullan=True):
         vals = n11_degerler(oz)
         secim = None
         if vals:
-            bulunan = [(len(_n11_n(vad).strip()), vid) for vad, vid in vals
-                       if len(_n11_n(vad).strip()) >= 3 and f" {_n11_n(vad).strip()} " in b]
+            _v, tek, cok, notr_vid = _n11_oz_hazirla(oz)
+            bulunan = []
+            for w in kelimeler:
+                if w in tek:
+                    bulunan.extend(tek[w])
+            for nv, nvb, uzn, vid in cok:
+                if nvb in b:
+                    bulunan.append((uzn, vid))
             en = None
             if bulunan:
                 uz = max(x[0] for x in bulunan)
@@ -2021,11 +2052,8 @@ def n11_ozellik_sec(zorunlu, baslik, notr_kullan=True):
                     en = (uz, next(iter(en_list)))
             if en:
                 secim = {"id": aid, "valueId": en[1]}
-            elif notr_kullan:
-                for vad, vid in vals:
-                    if _n11_n(vad).strip() in N11_NOTR:
-                        secim = {"id": aid, "valueId": vid}
-                        break
+            elif notr_kullan and notr_vid is not None:
+                secim = {"id": aid, "valueId": notr_vid}
         if secim:
             atr.append(secim)
         else:
@@ -10367,7 +10395,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v80")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v81")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
