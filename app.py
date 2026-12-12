@@ -4618,6 +4618,19 @@ GUNCELLEYICI = {
 }
 
 
+_YETIM_ONB = _P("_YETIM_ONB", dict)
+
+
+def _yetim_onbellekli(ayar, pid):
+    """Silinmiş ürün taraması iki büyük tabloyu okur; sayfa her tıklamada değil en fazla 3 dakikada bir çalışsın."""
+    o = _YETIM_ONB.get(pid)
+    if o is not None and time.time() - o[0] < 180:
+        return o[1]
+    r = pazar_yetim_barkodlar(ayar, pid)
+    _YETIM_ONB[pid] = (time.time(), r)
+    return r
+
+
 def pazar_yetim_barkodlar(ayar, pid):
     """Pazar yerine gonderilmis ama artik hicbir tedarikcide olmayan (silinmis) urunlerin barkodlari."""
     with closing(baglan()) as c:
@@ -8847,6 +8860,8 @@ _POZET_ONB = _P("_POZET_ONB", dict)
 
 def pazar_ozet(pid):
     """Sistem kayitlarina gore pazar yeri ozeti (pazar yerinin canli sayimi degildir)."""
+    if not st.checkbox("📊 Durum özetini göster (gönderim kayıtlarını okur; yavaş sunucuda sayfayı geciktirir)", key=f"ozet_goster_{pid}"):
+        return
     _o = _POZET_ONB.get(pid)
     if _o is not None and time.time() - _o[0] < 60:
         d = _o[1]  # gönderim sürerken kayıtlar sürekli yazılır; yüz binlerce satırı her tıklamada değil en fazla dakikada bir oku
@@ -8997,7 +9012,7 @@ def pazar_islemler(pid):
         if gen(st.button, "📤 Toplu Ürün Oluştur / Gönder", key=f"b4_{pid}"):
             st.session_state[k] = "toplu"
     if bagli and pid in GUNCELLEYICI:
-        y_liste = pazar_yetim_barkodlar(ayarlar, pid)
+        y_liste = _yetim_onbellekli(ayarlar, pid)
         if y_liste:
             st.warning(f"Tedarikçi listesinde artık olmayan {len(y_liste):,} ürün {PAZAR_AD.get(pid, pid)}'da eski stokla satışta kalmış olabilir.")
             with st.expander("Bu ürünlerin barkodları (kontrol edin)"):
@@ -10185,6 +10200,8 @@ _OZET_ONB = _P("_OZET_ONB", lambda: {"imza": None, "esik": None, "tablo": None})
 def pazar_ozet_tablosu(df):
     """Her pazar için panel kayıtlarına göre: gönderilen / tükenen / stokta / az kalan / gönderilmeyi bekleyen."""
     st.markdown("### 📦 Pazar Yeri Ürün Özeti")
+    if not st.checkbox("Pazar özetini göster (gönderim kayıtlarını okur; yavaş sunucuda sayfayı geciktirir)", key="ana_ozet_goster"):
+        return
     st.caption("Bu rakamlar panelin KENDİ kayıtlarıdır (başarıyla iletilen ürünler); pazar yerinin canlı sayısı değildir. "
                "Onay/ret bekleyenler pazar yerinde farklı görünebilir.")
     esik = _i(ayarlar.get("kritik_esik")) or 3
@@ -10350,7 +10367,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v78")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v80")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
