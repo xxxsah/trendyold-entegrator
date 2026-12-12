@@ -2033,10 +2033,9 @@ def n11_ozellik_sec(zorunlu, baslik, notr_kullan=True):
     for oz in zorunlu:
         aid = oz.get("attributeId")
         ad = str(oz.get("attributeName") or aid)
-        vals = n11_degerler(oz)
         secim = None
-        if vals:
-            _v, tek, cok, notr_vid = _n11_oz_hazirla(oz)
+        _v, tek, cok, notr_vid = _n11_oz_hazirla(oz)  # değer listesi her ürün için değil, özellik başına bir kez işlenir
+        if _v:
             bulunan = []
             for w in kelimeler:
                 if w in tek:
@@ -8647,6 +8646,7 @@ def ptt_otomatik_panel(df):
 
 
 _URETICI_ONB = _P("_URETICI_ONB", lambda: {"anahtar": None, "sonuc": None})
+_URETICI_KILIT = _P("_URETICI_KILIT", threading.Lock)
 
 
 def _uretici_onbellekli(uretici, pid, df, ayar):
@@ -8662,8 +8662,12 @@ def _uretici_onbellekli(uretici, pid, df, ayar):
     if _URETICI_ONB["anahtar"] == anahtar and _URETICI_ONB["sonuc"] is not None:
         liste, atlanan = _URETICI_ONB["sonuc"]
         return list(liste), atlanan
-    sonuc = uretici(df, ayar)
-    _URETICI_ONB["anahtar"], _URETICI_ONB["sonuc"] = anahtar, sonuc
+    with _URETICI_KILIT:  # aynı anda birden çok oturum aynı ağır hesabı yapıp işlemciyi (GIL) tüketmesin; ikincisi birincinin sonucunu bekler
+        if _URETICI_ONB["anahtar"] == anahtar and _URETICI_ONB["sonuc"] is not None:
+            liste, atlanan = _URETICI_ONB["sonuc"]
+            return list(liste), atlanan
+        sonuc = uretici(df, ayar)
+        _URETICI_ONB["anahtar"], _URETICI_ONB["sonuc"] = anahtar, sonuc
     return sonuc
 
 
@@ -10395,7 +10399,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v81")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v82")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
