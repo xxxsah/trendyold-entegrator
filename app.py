@@ -620,7 +620,18 @@ def urunleri_oku():
 # --------------------------------------------------------------------------
 # HTTP / XML
 # --------------------------------------------------------------------------
+ARKA_AD = "sahentegre-arka"
+ARKA_FREN = _P("_ARKA_FREN", lambda: {"dur_zaman": 0.0})
+
+
+def arka_fren_acik():
+    """Kullanıcı 'arka plan işlerini durdur'a bastıysa (60 dk boyunca) arka plandaki gönderim/senkron isteklerini engeller."""
+    return time.time() - ARKA_FREN.get("dur_zaman", 0.0) < 3600
+
+
 def http(method, url, tries=4, **kw):
+    if threading.current_thread().name == ARKA_AD and arka_fren_acik():
+        raise RuntimeError("Arka plan işleri kullanıcı tarafından durduruldu (60 dk).")
     kw.setdefault("timeout", 60)
     son = None
     for i in range(tries):
@@ -4670,7 +4681,11 @@ def degisenleri_sec(ayar, pid, df, simdi=None):
     simdi = simdi or simdi_tr()
     snap = snapshot_oku(pid)
     tam_z = son_tam_zamani(pid)
-    if not snap or (tam_z is not None and (simdi - tam_z) > timedelta(hours=12)):
+    _SINIR = 6000  # reboot sonrası ilk yükleme: 60 bin ürünü tek turda değil parça parça gönder (panel donmasın)
+    if not snap:
+        _t = oncelik_sirala(df)
+        return (_t.head(_SINIR), False, 0) if len(_t) > _SINIR else (_t, True, 0)
+    if tam_z is not None and (simdi - tam_z) > timedelta(hours=12):
         return oncelik_sirala(df), True, 0
     d = df.copy()
     k = d["barkod"].astype(str)
@@ -4696,6 +4711,8 @@ def degisenleri_sec(ayar, pid, df, simdi=None):
     d["_fiyat_degisti"] = f_deg
     d = d[secil]
     # ilk yukleme tamamlanmadiysa (tam zamani yok) kaldigi yerden devam eder; bitince tam isaretlenir
+    if tam_z is None and len(d) > _SINIR:
+        return oncelik_sirala(d).head(_SINIR), False, fren
     return oncelik_sirala(d), tam_z is None, fren
 
 
@@ -4962,6 +4979,7 @@ def tumunu_senkronla(oto=True, zorla=False):
                 log_yaz(ad, "HATA", e)
                 sonuclar.append((ad, False, str(e)))
             _bellek_birak()
+        _ARKA.pop("senkron", None)
         kurtarildi = False
         if oto and not ayar.get("oto_stok_kurtarma", False):  # varsayılan KAPALI: tedarikçide gerçekten biten stoklar eski haline döndürülmesin
             try:
@@ -5009,7 +5027,7 @@ def arka_plan_dongusu():
             ayar = ayar_oku()
             bulut_yedek_gonder(zorla=True)
             dk = senkron_dk_degeri(ayar)
-            if ayar.get("oto_senkron", True):
+            if ayar.get("oto_senkron", True) and not arka_fren_acik():
                 tumunu_senkronla()
             try:
                 siparis_stok_kontrol(ayar_oku())
@@ -5022,7 +5040,7 @@ def arka_plan_dongusu():
 
 @st.cache_resource
 def arka_plan_baslat():
-    t = threading.Thread(target=arka_plan_dongusu, daemon=True)
+    t = threading.Thread(target=arka_plan_dongusu, daemon=True, name=ARKA_AD)
     t.start()
     return t
 
@@ -10235,7 +10253,25 @@ def _sure_yaz(_sure):
         pass
 
 
+def _fren_paneli():
+    try:
+        if arka_fren_acik():
+            kalan = int((3600 - (time.time() - ARKA_FREN["dur_zaman"])) / 60)
+            st.sidebar.error(f"⛔ Arka plan işleri DURDURULDU (yaklaşık {kalan} dk). Bu sürede pazarlara stok/fiyat GİTMEZ.")
+            if gen(st.sidebar.button, "▶️ Arka plan işlerini yeniden başlat", key="fren_kapat"):
+                ARKA_FREN["dur_zaman"] = 0.0
+                st.rerun()
+        elif list(_ARKA.values()):
+            if gen(st.sidebar.button, "⛔ Arka plan işlerini 60 dk durdur", key="fren_ac",
+                   help="Uzun süren senkron/gönderim sayfaları donduruyorsa bastırın. Bu sürede pazarlara stok/fiyat gitmez; sonra yeniden başlatın."):
+                ARKA_FREN["dur_zaman"] = time.time()
+                st.rerun()
+    except Exception:
+        pass
+
+
 def _sure_goster():
+    _fren_paneli()
     try:
         st.sidebar.checkbox("🔬 Hız teşhisi (yalnızca yavaşlık aranırken açın)", key="_prof_on")
         if st.session_state.get("_prof_on") and st.session_state.get("_prof_son"):
@@ -10295,7 +10331,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v74")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v75")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     if sifre:
