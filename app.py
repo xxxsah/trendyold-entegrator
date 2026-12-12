@@ -8740,6 +8740,10 @@ def toplu_urun_paneli(pid):
                     st.caption(f"Listenin ilk {sira} ürünü gönderilemediği için gönderilebilen ilk ürün seçildi.")
             else:
                 df = df.head(1)
+    if len(df) > 500 and not st.checkbox(f"📋 {PAZAR_AD.get(pid, pid)} gönderim listesini hesapla ve göster ({len(df):,} ürünün kategori kontrolü; birkaç saniye sürer)",
+                                          key=f"liste_hesapla_{pid}"):
+        st.info("Sayfa geçişleri hızlı kalsın diye gönderim listesi, siz işaretleyene kadar hesaplanmaz. Göndermek için yukarıdaki kutuyu işaretleyin.")
+        return
     try:
         liste, atlanan = _uretici_onbellekli(uretici, pid, df, ayarlar)
     except ValueError as e:
@@ -10289,7 +10293,6 @@ def _fren_paneli():
 
 
 def _sure_goster():
-    _fren_paneli()
     try:
         st.sidebar.checkbox("🔬 Hız teşhisi (yalnızca yavaşlık aranırken açın)", key="_prof_on")
         if st.session_state.get("_prof_on") and st.session_state.get("_prof_son"):
@@ -10349,9 +10352,10 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v76")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v77")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
+    _fren_paneli()
     if sifre:
         gen(st.sidebar.button, "🚪 Çıkış Yap", key="btn_cikis_yap", type="secondary", on_click=cikis_yap)
     else:
@@ -10413,7 +10417,39 @@ def _main_ic():
             _bellek_birak()
 
 
+def _bekci_baslat():
+    """Bir sayfa çalışması 8 saniyeyi aşarsa, takıldığı yeri günlüğe (Manage app > Logs) yazar. Arayüz donsa bile görülebilir."""
+    hedef = threading.get_ident()
+    bitti = threading.Event()
+
+    def _izle():
+        sayac = 0
+        while not bitti.wait(8):
+            sayac += 1
+            try:
+                f = sys._current_frames().get(hedef)
+                izler = []
+                while f is not None and len(izler) < 8:
+                    if f.f_code.co_filename.endswith("app.py"):
+                        izler.append(f"{f.f_code.co_name}:{f.f_lineno}")
+                    f = f.f_back
+                print(f"[YAVAS {sayac * 8} sn] " + " <- ".join(izler), flush=True)
+            except Exception:
+                pass
+
+    threading.Thread(target=_izle, daemon=True).start()
+    return bitti
+
+
 def main():
+    _b = _bekci_baslat()
+    try:
+        return _main_ic2()
+    finally:
+        _b.set()
+
+
+def _main_ic2():
     """Hız teşhisi açıksa bu çalışmanın zamanını nerede harcadığını örnekleyerek ölçer (cProfile Streamlit Cloud'da çakışabildiği için
     ayrı bir iş parçacığı ana iş parçacığının çağrı yığınını 20 ms'de bir okur)."""
     if not st.session_state.get("_prof_on"):
