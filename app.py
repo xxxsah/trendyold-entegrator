@@ -3239,12 +3239,13 @@ def _ptt_sonuc_oku(ayar, tid, deneme=6):
     return None
 
 
-def ptt_dogrula(ayar, izler, b2k, ok_k, hata_k, loglar, en_fazla=150):
+def ptt_dogrula(ayar, izler, b2k, ok_k, hata_k, loglar, en_fazla=150, sifir_anahtar=None):
     """PTT isteği 'sıraya aldım' derken ürünü bulamamış/reddetmiş olabilir: trackingId sonuçlarını okuyup
     gerçekten güncellenmeyenleri ok listesinden çıkarır (böylece 'gönderildi' sayılmaz, sonraki turda yeniden denenir)."""
     if not izler:
         return ok_k, hata_k
     reddedilen, nedenler, ornek = set(), Counter(), {}
+    sifir_yok = 0
     kontrol = izler[:en_fazla]
     okunan = 0
     for tid in kontrol:
@@ -3261,12 +3262,17 @@ def ptt_dogrula(ayar, izler, b2k, ok_k, hata_k, loglar, en_fazla=150):
             if durum in ("COMPLETED", "SUCCESS", "DONE") or degisiklik_yok:
                 continue
             if durum in ("CANCELLED", "FAILED", "ERROR", "REJECTED"):
+                if sifir_anahtar and k in sifir_anahtar and "bulunamad" in mesaj.lower():
+                    sifir_yok += 1  # stoğu zaten 0 olan ürün PTT'de yok: sorun değil (kapatılacak stok yok)
+                    continue
                 reddedilen.add(k)
                 n_ = (mesaj + (" | " + neden if neden else "")).strip()[:120] or durum
                 nedenler[n_] += 1
                 ornek.setdefault(n_, bk)
     if len(izler) > len(kontrol):
         loglar.append(f"ℹ️ PTT doğrulama: {len(izler)} isteğin ilk {len(kontrol)} tanesi kontrol edildi (kalanı doğrulanmadı).")
+    if sifir_yok:
+        loglar.append(f"ℹ️ {sifir_yok:,} stoksuz ürün PTT'de zaten yok (sorun değil, güncellenecek stok yok).")
     if reddedilen:
         ok_yeni = [k for k in ok_k if k not in reddedilen]
         hata_yeni = list(hata_k) + [k for k in ok_k if k in reddedilen]
@@ -3323,7 +3329,8 @@ def ptt_guncelle(ayar, df, ilerleme=None):
         pass
     try:
         _b2k = {v_["barcode"]: k_ for k_, v_ in kayit}
-        ok_k, hata_k = ptt_dogrula(ayar, list(izler), _b2k, ok_k, hata_k, loglar)
+        _sifir = {k_ for k_, v_ in kayit if _i(v_.get("quantity")) <= 0}
+        ok_k, hata_k = ptt_dogrula(ayar, list(izler), _b2k, ok_k, hata_k, loglar, sifir_anahtar=_sifir)
         SON_PAKET["ok"], SON_PAKET["hata"] = list(ok_k), list(hata_k)
     except Exception as e:
         loglar.append(f"ℹ️ PTT doğrulama yapılamadı: {e}")
@@ -10582,7 +10589,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v86")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v87")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
