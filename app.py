@@ -513,6 +513,48 @@ def stok_sifir_maskesi(ayar, df):
     return df["barkod"].astype(str).isin(stok_sifir_kume(ayar))
 
 
+def sifir_ayrinti_al(barkodlar):
+    """Sıfırlanacak ürünlerin ad / eski stok bilgisi (sonuç kartı için). [(barkod, ad, eski_stok, tedarikci)]"""
+    bk = sorted({str(b).strip() for b in barkodlar if str(b).strip()})
+    cikti = []
+    try:
+        with closing(baglan()) as c:
+            for i in range(0, len(bk), 500):
+                parca = bk[i:i + 500]
+                for r in c.execute(f"SELECT barkod, urun_adi, stok, tedarikci FROM urunler WHERE barkod IN ({','.join('?' * len(parca))})", parca):
+                    cikti.append((str(r[0]), str(r[1] or ""), _i(r[2]), str(r[3] or "")))
+    except Exception:
+        pass
+    bulunan = {x[0] for x in cikti}
+    cikti += [(b, "(sistemde kayıt yok)", 0, "") for b in bk if b not in bulunan]
+    return cikti
+
+
+def sifir_sonuc_kart(ayrinti, pazar_sonuc, baslik="Stok sıfırlama tamamlandı", en_fazla=300):
+    """Renkli sonuç kartı: kaç ürün, hangi ürünler, pazar yeri sonuçları."""
+    import html as _h
+    n = len(ayrinti)
+    satirlar = []
+    for b, ad, eski, ted in ayrinti[:en_fazla]:
+        satirlar.append(
+            f'<div style="padding:3px 0;border-bottom:1px solid rgba(128,128,128,.18)">'
+            f'<span style="color:#16a34a">✅</span> <b style="color:#2563eb">{_h.escape(b)}</b> '
+            f'<span style="color:#7c3aed">{_h.escape(ad[:80])}</span> '
+            f'<span style="color:#d97706">(eski stok: {eski})</span> '
+            f'<span style="color:#16a34a;font-weight:600">→ stok 0</span></div>')
+    ek = f'<div style="color:#888;padding-top:4px">… ve {n - en_fazla:,} ürün daha</div>' if n > en_fazla else ""
+    pz = ""
+    for ad_p, ok_p, h_p in pazar_sonuc or []:
+        renk = "#dc2626" if h_p else "#16a34a"
+        pz += (f'<div style="color:{renk};font-weight:600">{"❌" if h_p else "📤"} {_h.escape(str(ad_p))}: '
+               f'{ok_p} gönderildi' + (f", hata: {_h.escape(str(h_p))[:200]}" if h_p else "") + "</div>")
+    st.markdown(
+        f'<div style="border:1px solid rgba(128,128,128,.35);border-radius:10px;padding:12px 16px;max-height:420px;overflow:auto">'
+        f'<div style="font-size:1.1rem;font-weight:700;color:#0ea5e9">🎯 {_h.escape(baslik)} — '
+        f'<span style="color:#16a34a">{n:,} ürün</span> stok 0 yapıldı ve kilitlendi</div>'
+        f'<div style="margin:6px 0 8px 0">{pz}</div>{"".join(satirlar)}{ek}</div>', unsafe_allow_html=True)
+
+
 def stok_sifirla(ayar, barkodlar, pazarlara_gonder=True, pazarlar=None):
     """Barkodlari kilitler, veritabaninda stogu 0 yapar ve istenirse bagli pazar yerlerine hemen gonderir.
     Donus: [(pazar_adi, ok, hata_ya_da_mesaj), ...]"""
@@ -8024,10 +8066,9 @@ def tedarikci_sayfasi():
                 z1, z2 = st.columns(2)
                 if z1.button("🔒 Hepsini sıfırla ve kilitle", key=f"{ad}_sifir_btn", disabled=not (t_onay and sec_p and t_bk)):
                     with st.spinner("Sıfırlanıyor ve pazar yerlerine gönderiliyor..."):
+                        _ayr_t = sifir_ayrinti_al(t_bk)
                         sonuc_t = stok_sifirla(ayarlar, t_bk, True, sec_p)
-                    st.success(f"{len(t_bk):,} ürünün stoğu sıfırlandı ve kilitlendi.")
-                    for ad_p, ok_p, h_p in sonuc_t:
-                        (st.error if h_p else st.info)(f"{ad_p}: {ok_p} gönderildi" + (f", hata: {h_p}" if h_p else ""))
+                    sifir_sonuc_kart(_ayr_t, sonuc_t)
                 kilitli_t = [b for b in t_bk if b in kilit_t]
                 if z2.button(f"🔓 Kilidi kaldır ({len(kilitli_t):,})", key=f"{ad}_kilit_btn", disabled=not kilitli_t):
                     n_k = stok_kilidi_kaldir(ayarlar, kilitli_t)
@@ -9889,7 +9930,9 @@ def marka_risk_tarayici(df):
             st.warning(f"{len(barkodlar):,} ürünün stoğu 0 yapılıp kilitlenecek ve bağlı pazar yerlerine gönderilecek.")
             onay = st.checkbox("Onaylıyorum", key="mr_onay")
             if gen(st.button, "🔒 Seçili markaların ürünlerini satıştan kaldır", key="mr_btn", disabled=not onay):
+                _ayr = sifir_ayrinti_al(barkodlar)
                 sonuc_g = stok_sifirla(ayarlar, barkodlar, True)
+                st.session_state["urun_sifir_kart"] = (_ayr, sonuc_g)
                 st.session_state["urun_sifir_sonuc"] = [f"{len(barkodlar):,} ürünün stoğu sıfırlandı ve kilitlendi."] + [
                     f"{ad}: {ok} gönderildi" + (f", hata: {h}" if h else "") for ad, ok, h in sonuc_g]
                 st.session_state.pop("mr_sonuc", None)
@@ -9957,8 +10000,12 @@ def urunler_sayfasi():
     st.title("📦 Sistemdeki Ürünler")
     for mesaj in st.session_state.pop("urun_senk_sonuc", []) or []:
         (st.success if mesaj[1] else st.error)(f"{mesaj[0]}: {mesaj[2]}")
-    for mesaj in st.session_state.pop("urun_sifir_sonuc", []) or []:
-        st.info(mesaj)
+    _kart = st.session_state.pop("urun_sifir_kart", None)
+    if _kart:
+        sifir_sonuc_kart(_kart[0], _kart[1])
+    else:
+        for mesaj in st.session_state.pop("urun_sifir_sonuc", []) or []:
+            st.info(mesaj)
     df = urunleri_oku()
     if df.empty:
         st.warning("Sistemde henüz kayıtlı ürün bulunmuyor.")
@@ -10047,7 +10094,24 @@ def urunler_sayfasi():
         }
         secilen = []
         try:
-            olay = st.dataframe(v, hide_index=True, height=620, column_config=ayar_kol,
+            def _stok_renk(x):
+                try:
+                    x = int(x)
+                except Exception:
+                    return ""
+                if x <= 0:
+                    return "background-color:#fee2e2;color:#b91c1c;font-weight:700"
+                if x <= esik:
+                    return "background-color:#fef3c7;color:#b45309;font-weight:700"
+                return "background-color:#dcfce7;color:#15803d;font-weight:700"
+            _st_ = v.style
+            _hucre = getattr(_st_, "map", None) or _st_.applymap  # pandas 2.1+ 'map', eski sürümde 'applymap'
+            _v_stil = _hucre(_stok_renk, subset=["Stok"])
+            _v_stil = (getattr(_v_stil, "map", None) or _v_stil.applymap)(
+                lambda _x: "background-color:#dbeafe;color:#1d4ed8;font-weight:600", subset=["Alış"])
+            _v_stil = (getattr(_v_stil, "map", None) or _v_stil.applymap)(
+                lambda _x: "color:#7c3aed;font-weight:600", subset=["Satış"])
+            olay = st.dataframe(_v_stil, hide_index=True, height=620, column_config=ayar_kol,
                                 on_select="rerun", selection_mode="multi-row", key="urun_tablo", **_satir_yuksekligi())
             secilen = list(olay.selection.rows)
         except TypeError:
@@ -10065,7 +10129,9 @@ def urunler_sayfasi():
                 onay = st.checkbox("Onaylıyorum", key="sifir_onay")
                 k1, k2 = st.columns(2)
                 if gen(k1.button, "🔒 Stoğu sıfırla ve kilitle", key="sifir_btn", disabled=not onay):
+                    _ayr = sifir_ayrinti_al(sec_barkod)
                     sonuc = stok_sifirla(ayarlar, sec_barkod, gonder)
+                    st.session_state["urun_sifir_kart"] = (_ayr, sonuc)
                     st.session_state["urun_sifir_sonuc"] = [f"{len(sec_barkod)} ürünün stoğu sıfırlandı ve kilitlendi."] + [
                         f"{ad}: {ok} gönderildi" + (f", hata: {h}" if h else "") for ad, ok, h in sonuc]
                     st.rerun()
@@ -10434,7 +10500,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v84")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v85")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
