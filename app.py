@@ -3210,6 +3210,76 @@ def _ptt_istek(method, url, ayar, **kw):
     return r
 
 
+def _ptt_sonuc_oku(ayar, tid, deneme=6):
+    """trackingId sonucunu tam okur (tamamlanana kadar kısa bekler). Dönüş: {barkod: (durum, mesaj, neden)} ya da None."""
+    for i in range(deneme):
+        try:
+            r = http("POST", f"{PTT_BASE}/products/tracking-result/{tid}", headers=ptt_header(ayar), timeout=30, tries=1)
+            if r.status_code == 429:
+                time.sleep(20)
+                continue
+            if r.status_code in (404, 405):
+                r = http("GET", f"{PTT_BASE}/products/tracking-result/{tid}", headers=ptt_header(ayar), timeout=30, tries=1)
+            j = r.json()
+        except Exception:
+            time.sleep(3)
+            continue
+        d = j.get("data") if isinstance(j, dict) and isinstance(j.get("data"), dict) and "productsSubTrackingResult" in j["data"] else j
+        if not isinstance(d, dict):
+            return None
+        alt = d.get("productsSubTrackingResult") or {}
+        if str(d.get("status", "")).upper() not in ("COMPLETED", "DONE", "FINISHED") and (alt.get("countOfWaitingProducts") or alt.get("countOfInProgressProducts")):
+            time.sleep(4)
+            continue
+        cikti = {}
+        for b in alt.get("productBasedInfos") or []:
+            if isinstance(b, dict) and b.get("barcode") is not None:
+                cikti[str(b["barcode"])] = (str(b.get("status", "")).upper(), str(b.get("message") or ""), "; ".join(str(x) for x in (b.get("failureReasons") or [])))
+        return cikti
+    return None
+
+
+def ptt_dogrula(ayar, izler, b2k, ok_k, hata_k, loglar, en_fazla=150):
+    """PTT isteği 'sıraya aldım' derken ürünü bulamamış/reddetmiş olabilir: trackingId sonuçlarını okuyup
+    gerçekten güncellenmeyenleri ok listesinden çıkarır (böylece 'gönderildi' sayılmaz, sonraki turda yeniden denenir)."""
+    if not izler:
+        return ok_k, hata_k
+    reddedilen, nedenler, ornek = set(), Counter(), {}
+    kontrol = izler[:en_fazla]
+    okunan = 0
+    for tid in kontrol:
+        sonuc = _ptt_sonuc_oku(ayar, tid)
+        time.sleep(1.0)
+        if not sonuc:
+            continue
+        okunan += 1
+        for bk, (durum, mesaj, neden) in sonuc.items():
+            k = b2k.get(bk)
+            if k is None:
+                continue
+            degisiklik_yok = "değişiklik tespit edilemedi" in mesaj.lower()  # PTT'de değer zaten aynı: sorun yok
+            if durum in ("COMPLETED", "SUCCESS", "DONE") or degisiklik_yok:
+                continue
+            if durum in ("CANCELLED", "FAILED", "ERROR", "REJECTED"):
+                reddedilen.add(k)
+                n_ = (mesaj + (" | " + neden if neden else "")).strip()[:120] or durum
+                nedenler[n_] += 1
+                ornek.setdefault(n_, bk)
+    if len(izler) > len(kontrol):
+        loglar.append(f"ℹ️ PTT doğrulama: {len(izler)} isteğin ilk {len(kontrol)} tanesi kontrol edildi (kalanı doğrulanmadı).")
+    if reddedilen:
+        ok_yeni = [k for k in ok_k if k not in reddedilen]
+        hata_yeni = list(hata_k) + [k for k in ok_k if k in reddedilen]
+        loglar.append(f"⚠️ PTT doğrulama: {len(reddedilen):,} ürün PTT tarafından GÜNCELLENMEDİ (kabul edilmiş görünse de). 'gönderildi' sayılmadı:")
+        for n_, adet in nedenler.most_common(6):
+            loglar.append(f"   • {adet:,} ürün — {n_} (örnek barkod: {ornek.get(n_)})")
+        log_yaz("PTT AVM", "UYARI", f"{len(reddedilen):,} ürün PTT'de güncellenmedi: " + "; ".join(f"{a} × {n}" for n, a in nedenler.most_common(3)))
+        return ok_yeni, hata_yeni
+    if okunan:
+        loglar.append(f"✅ PTT doğrulama: kontrol edilen {okunan} istekte reddedilen ürün yok.")
+    return ok_k, hata_k
+
+
 def ptt_guncelle(ayar, df, ilerleme=None):
     """PTT 'Fiyat Stok Güncelle': POST /products/stock-prices (en çok 1000 ürün/istek; aynı istek 5 dk içinde
     tekrar gönderilemez; aynı barkod bir istekte tek kez; KDV dahil fiyat 1'den büyük olmalı)."""
@@ -3251,6 +3321,12 @@ def ptt_guncelle(ayar, df, ilerleme=None):
         ptt_takip_kaydet(ayar, izler)
     except Exception:
         pass
+    try:
+        _b2k = {v_["barcode"]: k_ for k_, v_ in kayit}
+        ok_k, hata_k = ptt_dogrula(ayar, list(izler), _b2k, ok_k, hata_k, loglar)
+        SON_PAKET["ok"], SON_PAKET["hata"] = list(ok_k), list(hata_k)
+    except Exception as e:
+        loglar.append(f"ℹ️ PTT doğrulama yapılamadı: {e}")
     if hata_k:
         loglar.append("ℹ️ PTT aynı isteği 5 dakika içinde tekrar kabul etmez; hata aldıysanız 5 dk bekleyip tekrar deneyin.")
     return _sonuc("ptt", ok_k, hata_k, loglar, atlanan, tukenen_atlanan)
@@ -3358,6 +3434,12 @@ def ptt_urun_gonder(ayar, liste, ilerleme=None):
         ptt_takip_kaydet(ayar, izler)
     except Exception:
         pass
+    try:
+        _b2k = {u_["barcode"]: u_["productCode"] for u_ in liste}
+        ok_k, hata_k = ptt_dogrula(ayar, list(izler), _b2k, ok_k, hata_k, loglar, en_fazla=120)
+        SON_PAKET["ok"], SON_PAKET["hata"] = list(ok_k), list(hata_k)
+    except Exception as e:
+        loglar.append(f"ℹ️ PTT doğrulama yapılamadı: {e}")
     return len(ok_k), len(hata_k), loglar
 
 
@@ -10500,7 +10582,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v85")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v86")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
