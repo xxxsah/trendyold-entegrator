@@ -4450,24 +4450,39 @@ def pazarama_guncelle(ayar, df, ilerleme=None):
     def gonder(grup):
         stok_k = [{"code": g["code"], "stockCount": g["stock"]} for g in grup]
         ok1, m1 = pazarama_istek(ayar, "/product/updateStock", {"items": stok_k})
-        if not ok1 and "404" in m1 and len(stok_k) > 100:
-            # 404: paketteki kodlardan biri/birkaçı Pazarama'da yok olabilir; 100'lük parçalara bölüp olanları güncelle
-            gecen, kalan_k, ilk_kod = [], 0, ""
-            for j_ in range(0, len(stok_k), 100):
-                parca = stok_k[j_:j_ + 100]
+        if not ok1 and "404" in m1 and len(stok_k) > 1:
+            # 404: paketteki kodlardan biri/birkaçı Pazarama'da yok. Paketi tekrar tekrar ikiye bölüp Pazarama'da OLAN ürünleri güncelle.
+            gecen, eksik, kalan_cagri = [], [], [240]
+
+            def _bol(parca):
+                if kalan_cagri[0] <= 0:
+                    return None  # çağrı bütçesi bitti: bu parça belirsiz
+                kalan_cagri[0] -= 1
                 o_, mm_ = pazarama_istek(ayar, "/product/updateStock", {"items": parca})
+                time.sleep(0.5)
                 if o_:
-                    gecen += [x["code"] for x in parca]
-                else:
-                    kalan_k += len(parca)
-                    ilk_kod = ilk_kod or parca[0]["code"]
-                time.sleep(1.0)
+                    gecen.extend(x["code"] for x in parca)
+                    return True
+                if "404" not in mm_:
+                    return False  # 404 dışı hata (kimlik, hız sınırı vb.): bölmenin anlamı yok
+                if len(parca) == 1:
+                    eksik.append(parca[0]["code"])
+                    return True
+                orta = len(parca) // 2
+                r1, r2 = _bol(parca[:orta]), _bol(parca[orta:])
+                return r1 is not False and r2 is not False
+
+            durum_ = _bol(stok_k)
+            if durum_ is False:
+                return False, "stok: " + m1 + " (404 dışı hata nedeniyle bölme durduruldu)"
+            belirsiz = len(stok_k) - len(gecen) - len(eksik)
             if not gecen:
-                return False, f"stok: HTTP 404 (100'lük parçalarda da bulunamadı; örnek kod: {ilk_kod}). Ürünler Pazarama'da yok olabilir: önce ürünleri oluşturun. " + m1
+                return True, (f"stok: bu pakette {len(eksik):,} ürün Pazarama'da bulunamadı (güncellenecek ürün yok)"
+                              + (f", {belirsiz:,} ürün belirsiz kaldı (çağrı sınırı)" if belirsiz else "") + f". Örnek kod: {(eksik or [''])[0]}")
             gecen_s = set(gecen)
             grup = [g for g in grup if g["code"] in gecen_s]
             stok_k = [x for x in stok_k if x["code"] in gecen_s]
-            m1 = f"(404 nedeniyle bölündü: {len(gecen)} güncellendi, {kalan_k} Pazarama'da bulunamadı; örnek kod: {ilk_kod}) " + m1
+            m1 = f"(404 nedeniyle bölündü: {len(gecen):,} güncellendi, {len(eksik):,} Pazarama'da yok" + (f", {belirsiz:,} belirsiz" if belirsiz else "") + f"; örnek yok: {(eksik or [''])[0]}) " + m1
         elif not ok1:
             return False, "stok: " + m1
         fiyat_k = [{"code": g["code"], "listPrice": g["price"], "salePrice": g["price"]} for g in grup if "price" in g]
@@ -10589,7 +10604,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v87")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v88")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
