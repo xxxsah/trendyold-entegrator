@@ -5227,13 +5227,15 @@ def _bellek_birak():
         pass
 
 
-def tumunu_senkronla(oto=True, zorla=False):
+def tumunu_senkronla(oto=True, zorla=False, sadece=None):
     if not SENKRON_KILIDI.acquire(blocking=False):
         return [("Sistem", False, "Başka bir senkronizasyon zaten çalışıyor.")]
     try:
         ayar = ayar_oku()
         sonuclar = []
         for ad, bilgi in ayar["tedarikciler"].items():
+            if sadece and ad != sadece:
+                continue
             _ARKA["senkron"] = f"Tedarikçi senkronu: {ad} · {simdi_tr().strftime('%H:%M')}"
             try:
                 n = tedarikci_senkron(ad, bilgi, _i(ayar.get("kritik_esik")), stok_ust_degeri(ayar), zorla=zorla)
@@ -8160,6 +8162,17 @@ def tedarikci_sayfasi():
     for ad, bilgi in list(tedarikciler.items()):
         with st.expander(f"🏢 {ad}"):
             st.text(f"Link: {bilgi['link'][:70]}{'...' if len(bilgi['link']) > 70 else ''}")
+            t1_, t2_ = st.columns(2)
+            _tek = None
+            if t1_.button("🔄 Yalnızca bunu senkronla", key=f"tek_sync_{ad}"):
+                _tek = False
+            if t2_.button("⚠️ Düşüşü kabul et, yalnızca bunu senkronla", key=f"tek_sync_z_{ad}",
+                          help="Kod alanını değiştirdiyseniz ya da tedarikçi gerçekten ürün azalttıysa; koruma devre dışı."):
+                _tek = True
+            if _tek is not None:
+                with st.spinner(f"{ad} güncelleniyor..."):
+                    for ad_, ok_, msg_ in tumunu_senkronla(oto=False, zorla=_tek, sadece=ad):
+                        (st.success if ok_ else st.error)(f"{ad_}: {msg_}")
             c1, c2 = st.columns(2)
             if c1.button("📥 XML'i yedek olarak hazırla", key=f"xml_indir_{ad}"):
                 try:
@@ -10656,7 +10669,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v90")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v91")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
