@@ -1241,6 +1241,28 @@ def normalle(tedarikci, df, harita, marj, sabit_ek, kritik_esik=0, stok_ust=0, b
     })
     out = out[(out["barkod"] != "") & (out["urun_adi"] != "")]
     out = out.drop_duplicates(subset=["barkod"], keep="first")
+    # Ürün süzgeci (tedarikçi ayarından): koşulu sağlamayan ürünler hiç alınmaz; daha önce gönderilmişse "XML'de artık yok" mantığıyla stoğu 0'lanır.
+    _fa, _fs = _f(bilgi.get("f_min_alis")), _f(bilgi.get("f_min_stok"))
+    _hk = [tr_norm(x) for x in str(bilgi.get("f_haric_kat") or "").split(",") if x.strip()]
+    _dk = [tr_norm(x) for x in str(bilgi.get("f_dahil_kat") or "").split(",") if x.strip()]
+    if _fa > 0 or _fs > 0 or _hk or _dk:
+        _ham_stok = kol("stok").map(sayi).reindex(out.index) if len(out) else pd.Series(dtype=float)
+        _kn = out["kategori"].map(tr_norm)
+        _ok = pd.Series(True, index=out.index)
+        if _fa > 0:
+            _ok &= out["alis_fiyati"] >= _fa
+        if _fs > 0:
+            _ok &= _ham_stok.fillna(0) >= _fs
+        if _hk:
+            _ok &= ~_kn.map(lambda k: any(h in k for h in _hk))
+        if _dk:
+            _ok &= _kn.map(lambda k: any(h in k for h in _dk))
+        _once = len(out)
+        out = out[_ok]
+        try:
+            log_yaz(tedarikci, "BILGI", f"Ürün süzgeci: {_once:,} üründen {len(out):,} tanesi alındı.")
+        except Exception:
+            pass
     if bilinmeyen.any():
         out.loc[out["barkod"].isin(kol("kod").astype(str).str.strip()[bilinmeyen]), "stok"] = 0
     out.attrs["doviz_ozet"] = ozet
@@ -8207,6 +8229,18 @@ def tedarikci_sayfasi():
                 bilgi.update(yeni_d)
                 ayar_yaz(ayarlar)
                 st.success("Kaydedildi. Senkronizasyondan sonra fiyatlara uygulanır.")
+            st.markdown("**🧹 Ürün süzgeci (boş bırakılan koşul uygulanmaz)**")
+            st.caption("Koşulu sağlamayan ürünler sisteme alınmaz. Daha önce pazara gönderilmişlerse stokları 0'lanır. Kategori kutularına virgülle ayrılmış kelimeler yazın (kategori yolunda geçmesi yeterli).")
+            _f1, _f2 = st.columns(2)
+            f_alis = _f1.number_input("En az alış fiyatı (TL)", 0.0, 100000.0, _f(bilgi.get("f_min_alis")), 10.0, key=f"{ad}_f_alis")
+            f_stok = _f2.number_input("En az stok", 0, 100000, _i(bilgi.get("f_min_stok")), 1, key=f"{ad}_f_stok")
+            f_haric = st.text_input("Hariç tutulacak kategori kelimeleri", str(bilgi.get("f_haric_kat") or ""), key=f"{ad}_f_haric", placeholder="ör: Cep Telefonu Aksesuarları, Akıllı Saatler")
+            f_dahil = st.text_input("Yalnızca bu kategori kelimeleri (boş = hepsi)", str(bilgi.get("f_dahil_kat") or ""), key=f"{ad}_f_dahil", placeholder="ör: Yapı Market, Ev Dekorasyon")
+            yeni_f = {"f_min_alis": float(f_alis), "f_min_stok": int(f_stok), "f_haric_kat": f_haric.strip(), "f_dahil_kat": f_dahil.strip()}
+            if any(bilgi.get(k) != v for k, v in yeni_f.items() if not (v in (0, 0.0, "") and bilgi.get(k) in (None, 0, 0.0, ""))):
+                bilgi.update(yeni_f)
+                ayar_yaz(ayarlar)
+                st.success("Süzgeç kaydedildi. Bir sonraki senkronizasyonda uygulanır.")
             oz = DOVIZ_SON.get(ad)
             if oz:
                 st.dataframe(pd.DataFrame([{"TL": oz["tl"], "USD": oz["usd"], "Belirsiz (gönderilmez)": oz["bilinmeyen"]}]), hide_index=True)
@@ -10622,7 +10656,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v89")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v90")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
