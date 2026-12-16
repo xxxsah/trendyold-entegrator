@@ -4472,6 +4472,24 @@ def pazarama_guncelle(ayar, df, ilerleme=None):
                 r1, r2 = _bol(parca[:orta]), _bol(parca[orta:])
                 return r1 is not False and r2 is not False
 
+            # Hızlı ön kontrol: paketten eşit aralıklı 8 kodu TEK TEK dene. Hepsi 404 ise pakette Pazarama'da olan ürün yok sayılır
+            # (1000'lik paketi dibine kadar bölmek yüzlerce çağrı harcar).
+            _adim = max(1, len(stok_k) // 8)
+            _ornek = stok_k[::_adim][:8]
+            _var = 0
+            for _o in _ornek:
+                _okx, _mmx = pazarama_istek(ayar, "/product/updateStock", {"items": [_o]})
+                time.sleep(0.4)
+                if _okx:
+                    _var += 1
+                    gecen.append(_o["code"])
+                elif "404" not in _mmx:
+                    return False, "stok: " + _mmx
+            if _var == 0:
+                _yn = ((SON_YANIT.get("pazarama") or {}).get("yanit") or "")[:160].replace("\n", " ")
+                return True, (f"stok: bu pakette örnek alınan {len(_ornek)} ürünün hiçbiri Pazarama'da yok (404); paketteki {len(stok_k):,} ürün Pazarama'da yok sayıldı "
+                              f"(güncellenecek ürün yok). Örnek kod: {_ornek[0]['code']}. Pazarama yanıtı: {_yn or '(boş)'}")
+            gecen.clear()  # ön kontrolde bulunanlar tam bölmede yeniden işlenir
             durum_ = _bol(stok_k)
             if durum_ is False:
                 return False, "stok: " + m1 + " (404 dışı hata nedeniyle bölme durduruldu)"
@@ -10604,7 +10622,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v88")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v89")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
