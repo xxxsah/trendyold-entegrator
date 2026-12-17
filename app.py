@@ -455,9 +455,10 @@ _DB_HAZIR = _P("_DB_HAZIR", lambda: {"ok": False})
 
 
 def db_olustur():
-    if _DB_HAZIR["ok"] and DB_DOSYA.exists():
+    if _DB_HAZIR["ok"] and _DB_HAZIR.get("v") == 95 and DB_DOSYA.exists():  # şema sürümü: yeni tablolar çalışan sürece de eklensin
         return
     _DB_HAZIR["ok"] = True
+    _DB_HAZIR["v"] = 95
     with closing(baglan()) as c:
         c.execute("""CREATE TABLE IF NOT EXISTS urunler (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1543,6 +1544,8 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
                 df[sutunlar].itertuples(index=False, name=None),
             )
             if acik_satir:  # bu tedarikçinin açıklamaları baştan yazılır (eşleştirme kapalıysa eskiler korunur)
+                c.execute("CREATE TABLE IF NOT EXISTS urun_aciklama (tedarikci TEXT, barkod TEXT, metin TEXT, PRIMARY KEY (tedarikci, barkod))")
+                c.execute("CREATE INDEX IF NOT EXISTS ix_acik_barkod ON urun_aciklama(barkod)")
                 c.execute("DELETE FROM urun_aciklama WHERE tedarikci = ?", (ad,))
                 c.executemany("INSERT OR REPLACE INTO urun_aciklama (tedarikci, barkod, metin) VALUES (?,?,?)", acik_satir)
             if kayip:
