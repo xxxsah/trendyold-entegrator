@@ -468,6 +468,9 @@ def db_olustur():
                 c.execute(f"ALTER TABLE urunler ADD COLUMN {_kol} TEXT")
             except Exception:
                 pass
+        c.execute("""CREATE TABLE IF NOT EXISTS urun_aciklama (
+            tedarikci TEXT, barkod TEXT, metin TEXT, PRIMARY KEY (tedarikci, barkod))""")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_acik_barkod ON urun_aciklama(barkod)")
         c.execute("""CREATE TABLE IF NOT EXISTS senkron_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, zaman TEXT, tedarikci TEXT, durum TEXT, mesaj TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS ix_urun ON urunler(tedarikci, barkod)")
@@ -1238,6 +1241,7 @@ def normalle(tedarikci, df, harita, marj, sabit_ek, kritik_esik=0, stok_ust=0, b
         "grup": df["_grup"].astype(str) if "_grup" in df.columns else "",
         "beden": df["_beden"].astype(str) if "_beden" in df.columns else "",
         "renk": df["_renk"].astype(str) if "_renk" in df.columns else "",
+        "aciklama": kol("aciklama").map(aciklama_temizle),
     })
     out = out[(out["barkod"] != "") & (out["urun_adi"] != "")]
     out = out.drop_duplicates(subset=["barkod"], keep="first")
@@ -1510,6 +1514,10 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
         df.loc[df["barkod"].astype(str).isin(kilit), "stok"] = 0
     df = fiyat_override_uygula(ayar_oku(), df)  # elle belirlenen satis fiyatlari senkronda ezilmez
     sutunlar = ["gorsel", "tedarikci", "barkod", "urun_adi", "stok", "alis_fiyati", "satis_fiyati", "kategori", "grup", "beden", "renk"]
+    acik_satir = []
+    if "aciklama" in df.columns:  # açıklamalar ayrı tabloya; ürün tablosu/bellek şişmesin
+        acik_satir = [(ad, str(b_), m_) for b_, m_ in zip(df["barkod"], df["aciklama"]) if m_]
+        df = df.drop(columns=["aciklama"])
     for _k in ("grup", "beden", "renk"):
         if _k not in df.columns:
             df[_k] = ""
@@ -1534,6 +1542,9 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
                 "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori, grup, beden, renk) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 df[sutunlar].itertuples(index=False, name=None),
             )
+            if acik_satir:  # bu tedarikçinin açıklamaları baştan yazılır (eşleştirme kapalıysa eskiler korunur)
+                c.execute("DELETE FROM urun_aciklama WHERE tedarikci = ?", (ad,))
+                c.executemany("INSERT OR REPLACE INTO urun_aciklama (tedarikci, barkod, metin) VALUES (?,?,?)", acik_satir)
             if kayip:
                 c.executemany(
                     "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori, grup, beden, renk) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -1911,8 +1922,55 @@ def https_yap(url):
     return "https://" + u[7:] if u.lower().startswith("http://") else u
 
 
-def kayit_listesi(df):
-    return df.to_dict("records") if not df.empty else []
+def aciklama_temizle(ham, uzunluk=3000):
+    """Tedarikçi açıklamasını düz metne çevirir (HTML etiketleri atılır, satır sonları korunur)."""
+    s_ = html.unescape(str(ham if ham is not None else ""))
+    if s_.strip().lower() in ("", "nan", "none", "null"):
+        return ""
+    s_ = re.sub(r"(?i)<\s*br\s*/?>|</\s*(p|li|div|h\d)\s*>", "\n", s_)
+    s_ = re.sub(r"<[^>]+>", " ", s_)
+    s_ = re.sub(r"[ \t\r\f\v\u00a0]+", " ", s_)
+    s_ = "\n".join(x.strip() for x in s_.split("\n"))
+    s_ = re.sub(r"\n{3,}", "\n\n", s_).strip()
+    return s_[:uzunluk]
+
+
+def aciklamalari_getir(barkodlar):
+    """{barkod: açıklama} — yalnızca istenen barkodlar için okunur (ürün tablosuna açıklama konmaz: bellek)."""
+    kodlar = [str(b) for b in barkodlar if str(b).strip()]
+    out = {}
+    if not kodlar:
+        return out
+    try:
+        with closing(baglan()) as c:
+            for i in range(0, len(kodlar), 500):
+                parca = kodlar[i:i + 500]
+                for b_, m_ in c.execute(f"SELECT barkod, metin FROM urun_aciklama WHERE barkod IN ({','.join('?' * len(parca))})", parca):
+                    if m_:
+                        out[str(b_)] = m_
+    except Exception:
+        pass
+    return out
+
+
+def kayit_listesi(df, aciklama=False):
+    """aciklama=True: ürün oluşturma yüklerinde tedarikçi açıklaması r['aciklama'] olarak eklenir."""
+    if df.empty:
+        return []
+    k_ = df.to_dict("records")
+    if aciklama:
+        ac_ = aciklamalari_getir([r.get("barkod") for r in k_])
+        for r in k_:
+            m_ = ac_.get(str(r.get("barkod")))
+            if m_:
+                r["aciklama"] = m_
+    return k_
+
+
+def aciklama_sec(r, ad, uzun=3000):
+    """Pazar yerine gidecek açıklama: tedarikçi açıklaması varsa o, yoksa ürün adı."""
+    t_ = aciklama_temizle(r.get("aciklama"), uzun)
+    return t_ if len(t_) >= 10 else ad
 
 
 # --------------------------------------------------------------------------
@@ -2172,7 +2230,7 @@ def n11_urun_listesi(df, ayar):
     liste, atlanan = [], 0
     oto_oz = bool(pa.get("ozellik_oto", True))   # zorunlu özellikleri kategoriye göre otomatik doldur
     notr = bool(pa.get("ozellik_notr", True))
-    kayitlar_ = kayit_listesi(df)
+    kayitlar_ = kayit_listesi(df, True)
     sema = {}
     if oto_oz:
         from concurrent.futures import ThreadPoolExecutor
@@ -2200,7 +2258,7 @@ def n11_urun_listesi(df, ayar):
                     eksik_ornek.setdefault(e_, kod)
                 continue
         u_ = {
-            "title": varyant_eki_at(ad, r)[:100], "description": varyant_eki_at(ad, r), "categoryId": cat, "currencyType": "TL",
+            "title": varyant_eki_at(ad, r)[:100], "description": aciklama_sec(r, varyant_eki_at(ad, r)), "categoryId": cat, "currencyType": "TL",
             "productMainId": (str(r.get("grup") or "").strip() or kod), "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
             "shipmentTemplate": sablon, "stockCode": kod,
             "barcode": gecerli_barkod(kod), "quantity": max(_i(r.get("stok")), 0),
@@ -2534,7 +2592,7 @@ def idefix_urun_listesi(df, ayar):
     kdv = _i(pa.get("kdv"), 20)
     sure = _i(pa.get("teslim_suresi"), 3) or 1
     liste, atlanan = [], 0
-    for r in kayit_listesi(df):
+    for r in kayit_listesi(df, True):
         gorsel = https_yap(str(r.get("gorsel", "")).strip())
         kod = str(r["barkod"]).strip()
         bk = idefix_barkod(kod, ayar)
@@ -2548,7 +2606,7 @@ def idefix_urun_listesi(df, ayar):
         liste.append({
             "barcode": bk, "title": ad[:250], "productMainId": kod, "brandId": brand,
             "categoryId": cat, "inventoryQuantity": max(_i(r.get("stok")), 0),
-            "vendorStockCode": kod, "description": ad, "price": fiyat, "comparePrice": fiyat,
+            "vendorStockCode": kod, "description": aciklama_sec(r, ad), "price": fiyat, "comparePrice": fiyat,
             "vatRate": kdv, "deliveryDuration": sure, "deliveryType": "regular",
             "images": [{"url": gorsel}], "attributes": atr,
         })
@@ -2936,7 +2994,7 @@ def hb_urun_listesi(df, ayar):
     kg = _f(pa.get("kg"), 1.0) or 1.0
     uret = bool(pa.get("gecici_barkod", True))
     liste, atlanan = [], 0
-    kayitlar_ = kayit_listesi(df)
+    kayitlar_ = kayit_listesi(df, True)
     # kategorilerin özellik şemaları (önbellekte yoksa en fazla ~25 sn; yetişmeyen şemasız devam eder)
     from concurrent.futures import ThreadPoolExecutor as _TPE, as_completed as _ac
     _kats = sorted({str(kat_sec(pa, ayar, r.get("kategori"), "hb", r.get("barkod"))) for r in kayitlar_} - {""})
@@ -2965,7 +3023,7 @@ def hb_urun_listesi(df, ayar):
         grup_ = str(r.get("grup") or "").strip()
         oz = {
             "merchantSku": sku, "VaryantGroupID": "VG-" + (onek + grup_ if grup_ else sku), "Barcode": barkod,
-            "UrunAdi": ad[:200], "UrunAciklamasi": ad, "Marka": marka, "GarantiSuresi": garanti,
+            "UrunAdi": ad[:200], "UrunAciklamasi": aciklama_sec(r, ad, 2500), "Marka": marka, "GarantiSuresi": garanti,
             "kg": str(kg).rstrip("0").rstrip(".") if "." in str(kg) else str(kg),
             "tax_vat_rate": str(kdv), "price": hb_fiyat_metni(fiyat),
             "stock": str(max(_i(r.get("stok")), 0)), "Image1": gorsel,
@@ -3408,7 +3466,7 @@ def ptt_urun_listesi(df, ayar):
     kargo = str(pa.get("kargo_profil", "") or "").strip()
     aktif = bool(pa.get("aktif_gonder", False))
     liste, atlanan = [], 0
-    for r in kayit_listesi(df):
+    for r in kayit_listesi(df, True):
         gorsel = https_yap(str(r.get("gorsel", "")).strip())
         kod = str(r["barkod"]).strip()
         barkod = sabit_barkod(kod, uret)
@@ -3420,7 +3478,7 @@ def ptt_urun_listesi(df, ayar):
         ad = str(r["urun_adi"]).strip()
         u = {
             "categoryId": int(cat), "barcode": barkod, "productCode": kod, "name": ad[:250],
-            "shortDescription": ad[:250], "longDescription": ad,
+            "shortDescription": ad[:250], "longDescription": aciklama_sec(r, ad),
             "priceWithVat": fiyat, "priceWithoutVat": round(fiyat / (1 + kdv / 100), 2), "vatRate": kdv,
             "quantity": max(_i(r.get("stok")), 0), "desi": desi,
             "images": [{"url": gorsel}], "active": aktif,
@@ -3911,7 +3969,7 @@ def trendruum_urun_listesi(df, ayar):
     if not objectid_mi(brand_gen) and not tedarikci_marka_var_mi(ayar, "trendruum", "brand_id"):
         raise ValueError("Trendruum 'Marka ID' geçersiz/boş (24 karakterlik ID olmalı). Genel Ayarlar'dan ya da tedarikçi ayarından girin.")
     liste, atlanan = [], 0
-    for r in kayit_listesi(df):
+    for r in kayit_listesi(df, True):
         gorsel = https_yap(str(r.get("gorsel", "")).strip())
         kod = str(r["barkod"]).strip()
         barkod = sabit_barkod(kod, uret)
@@ -4709,7 +4767,7 @@ def pazarama_urun_listesi(df, ayar):
         raise ValueError("Pazarama 'Marka ID' geçersiz/boş (uzun kimlik kodu olmalı). Pazarama ayarlarındaki 'Marka bulucu'yu kullanın.")
     kdv, desi = _i(pa.get("kdv"), 20), _f(pa.get("desi"), 1.0) or 1.0
     notr = bool(pa.get("ozellik_notr", True))
-    kayitlar_ = kayit_listesi(df)
+    kayitlar_ = kayit_listesi(df, True)
     from concurrent.futures import ThreadPoolExecutor
     kats = sorted({str(kat_sec(pa, ayar, r.get("kategori"), "pazarama", r.get("barkod"))) for r in kayitlar_} - {""})
     sema = {}
@@ -8425,6 +8483,7 @@ def tedarikci_sayfasi():
                 "gorsel": sec("Görsel", ["image_1", "resim", "image", "gorsel", "görsel", "picture", "foto"], "gorsel"),
                 "kategori": sec("Kategori", ["kategori", "category", "cat", "tur", "grup", "maincategory"], "kategori"),
                 "beden": sec("Beden / Numara (isteğe bağlı; ürün adına 'Beden: X' diye eklenir)", ["beden", "size", "numara", "olcu"], "beden"),
+                "aciklama": sec("Ürün açıklaması (isteğe bağlı; pazar yerlerinde ürün açıklaması olarak gider)", ["detail", "detay", "longdescription", "long_description", "aciklama", "açıklama", "description"], "aciklama"),
             }
             marj = st.number_input("Kâr Marjı (%)", 0.0, 500.0, float(bilgi.get("marj", 30.0)), 1.0, key=f"{ad}_marj")
             sabit = st.number_input("Sabit Ek / Kargo (TL)", 0.0, 5000.0, float(bilgi.get("sabit_ek", 0.0)), 5.0, key=f"{ad}_sabit")
@@ -10799,7 +10858,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v94")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v95")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
