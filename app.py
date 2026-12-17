@@ -2132,6 +2132,36 @@ def varyant_eki_at(ad, r):
     return t or ad
 
 
+def olusturma_stok_ayarla(ayar, pid, df):
+    """Yeni ürün oluşturma yolunda (pazara_gonder dışında) stok: kara liste/tedarikçi kapatma, zarar koruması, güvenlik payı, pazar stok tavanı, acil durdur."""
+    if df is None or df.empty or "stok" not in df.columns:
+        return df
+    df = df.copy()
+    kara = kara_liste_maskesi(ayar, df) | stok_sifir_maskesi(ayar, df)
+    _pts = [str(x) for x in ((ayar.get("pazar_ted_sifir") or {}).get(pid) or [])]
+    if _pts and "tedarikci" in df.columns:
+        kara = kara | df["tedarikci"].astype(str).isin(_pts)
+    _ks = {str(x) for x in ((ayar.get("pazar_kat_sifir") or {}).get(pid) or [])}
+    if _ks and "barkod" in df.columns:
+        kara = kara | df["barkod"].astype(str).isin(_ks)
+    if kara.any():
+        df.loc[kara, "stok"] = 0
+    if ayar.get("zarar_korumasi", True) and "alis_fiyati" in df.columns and "satis_fiyati" in df.columns:
+        zarar = (df["alis_fiyati"].map(_f) > 0) & (df["satis_fiyati"].map(_f) <= df["alis_fiyati"].map(_f) * 1.03) & (df["stok"].map(_i) > 0)
+        if zarar.any():
+            df.loc[zarar, "stok"] = 0
+    pay, tavan, acil = _i(ayar.get("stok_guvenlik_payi")), _i(ayar.get("pazar_stok_tavani")), bool(ayar.get("acil_durdur"))
+    sk = df["stok"].map(_i).clip(lower=0)
+    if pay > 0:
+        sk = (sk - pay).clip(lower=0)
+    if tavan > 0:
+        sk = sk.clip(upper=tavan)
+    if acil:
+        sk = sk * 0
+    df["stok"] = sk.astype(int)
+    return df
+
+
 def n11_urun_listesi(df, ayar):
     pa = pa_al(ayar, "n11")
     cat_varsayilan = _i(pa.get("category_id"))
@@ -9025,6 +9055,11 @@ def toplu_urun_paneli(pid):
         st.info("Sayfa geçişleri hızlı kalsın diye gönderim listesi, siz işaretleyene kadar hesaplanmaz. Göndermek için yukarıdaki kutuyu işaretleyin.")
         return
     try:
+        df = olusturma_stok_ayarla(ayarlar, pid, df)  # yeni ürün gönderiminde de güvenlik payı / pazar stok tavanı / zarar koruması uygulansın
+    except Exception as e:
+        st.error(f"Stok ayarları uygulanamadı, gönderim durduruldu: {e}")
+        return
+    try:
         liste, atlanan = _uretici_onbellekli(uretici, pid, df, ayarlar)
     except ValueError as e:
         st.error(str(e))
@@ -10669,7 +10704,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v91")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v92")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
