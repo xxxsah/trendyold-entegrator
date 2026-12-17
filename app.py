@@ -455,10 +455,10 @@ _DB_HAZIR = _P("_DB_HAZIR", lambda: {"ok": False})
 
 
 def db_olustur():
-    if _DB_HAZIR["ok"] and _DB_HAZIR.get("v") == 95 and DB_DOSYA.exists():  # şema sürümü: yeni tablolar çalışan sürece de eklensin
+    if _DB_HAZIR["ok"] and _DB_HAZIR.get("v") == 96 and DB_DOSYA.exists():  # şema sürümü: yeni tablolar çalışan sürece de eklensin
         return
     _DB_HAZIR["ok"] = True
-    _DB_HAZIR["v"] = 95
+    _DB_HAZIR["v"] = 96
     with closing(baglan()) as c:
         c.execute("""CREATE TABLE IF NOT EXISTS urunler (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -472,6 +472,9 @@ def db_olustur():
         c.execute("""CREATE TABLE IF NOT EXISTS urun_aciklama (
             tedarikci TEXT, barkod TEXT, metin TEXT, PRIMARY KEY (tedarikci, barkod))""")
         c.execute("CREATE INDEX IF NOT EXISTS ix_acik_barkod ON urun_aciklama(barkod)")
+        c.execute("""CREATE TABLE IF NOT EXISTS urun_gorsel (
+            tedarikci TEXT, barkod TEXT, urller TEXT, PRIMARY KEY (tedarikci, barkod))""")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_gorsel_barkod ON urun_gorsel(barkod)")
         c.execute("""CREATE TABLE IF NOT EXISTS senkron_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, zaman TEXT, tedarikci TEXT, durum TEXT, mesaj TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS ix_urun ON urunler(tedarikci, barkod)")
@@ -931,6 +934,27 @@ def ilk_gorsel(df, secili):
     return sonuc.str.replace("http://", "https://", regex=False)
 
 
+def ek_gorseller(df, secili):
+    """Ana görsel dışındaki tüm görseller (image2, image3… ya da 'a|b|c' biçimli hücreler) '|' ile birleşik metin olarak döner."""
+    adaylar = [secili] if secili != "(yok)" else []
+    adaylar += [c for c in df.columns if c != secili and "image" in c.lower() and "count" not in c.lower()]
+    adaylar = [c for c in adaylar if c in df.columns]
+    if not adaylar:
+        return pd.Series([""] * len(df), index=df.index)
+    vals = {c: df[c].astype(str).tolist() for c in adaylar}
+    out = []
+    for i in range(len(df)):
+        goruldu, liste = set(), []
+        for c in adaylar:
+            for u in vals[c][i].split("|"):
+                u = u.strip().replace("http://", "https://")
+                if u.startswith("https") and u not in goruldu:
+                    goruldu.add(u)
+                    liste.append(u)
+        out.append("|".join(liste[1:9]))  # ilki ana görsel (gorsel sütununda), en çok 8 ek
+    return pd.Series(out, index=df.index)
+
+
 VARSAYILAN_KADEME = [[500, 60.0], [5000, 30.0], [20000, 15.0], [None, 8.0]]
 
 
@@ -1243,6 +1267,7 @@ def normalle(tedarikci, df, harita, marj, sabit_ek, kritik_esik=0, stok_ust=0, b
         "beden": df["_beden"].astype(str) if "_beden" in df.columns else "",
         "renk": df["_renk"].astype(str) if "_renk" in df.columns else "",
         "aciklama": kol("aciklama").map(aciklama_temizle),
+        "gorsel_ek": ek_gorseller(df, harita.get("gorsel", "(yok)")),
     })
     out = out[(out["barkod"] != "") & (out["urun_adi"] != "")]
     out = out.drop_duplicates(subset=["barkod"], keep="first")
@@ -1519,6 +1544,10 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
     if "aciklama" in df.columns:  # açıklamalar ayrı tabloya; ürün tablosu/bellek şişmesin
         acik_satir = [(ad, str(b_), m_) for b_, m_ in zip(df["barkod"], df["aciklama"]) if m_]
         df = df.drop(columns=["aciklama"])
+    gorsel_satir = []
+    if "gorsel_ek" in df.columns:
+        gorsel_satir = [(ad, str(b_), m_) for b_, m_ in zip(df["barkod"], df["gorsel_ek"]) if m_]
+        df = df.drop(columns=["gorsel_ek"])
     for _k in ("grup", "beden", "renk"):
         if _k not in df.columns:
             df[_k] = ""
@@ -1548,6 +1577,11 @@ def tedarikci_senkron(ad, bilgi, kritik_esik=0, stok_ust=0, zorla=False):
                 c.execute("CREATE INDEX IF NOT EXISTS ix_acik_barkod ON urun_aciklama(barkod)")
                 c.execute("DELETE FROM urun_aciklama WHERE tedarikci = ?", (ad,))
                 c.executemany("INSERT OR REPLACE INTO urun_aciklama (tedarikci, barkod, metin) VALUES (?,?,?)", acik_satir)
+            if gorsel_satir:  # ana görsel dışındaki görseller ayrı tabloda (ürün tablosu/bellek şişmesin)
+                c.execute("CREATE TABLE IF NOT EXISTS urun_gorsel (tedarikci TEXT, barkod TEXT, urller TEXT, PRIMARY KEY (tedarikci, barkod))")
+                c.execute("CREATE INDEX IF NOT EXISTS ix_gorsel_barkod ON urun_gorsel(barkod)")
+                c.execute("DELETE FROM urun_gorsel WHERE tedarikci = ?", (ad,))
+                c.executemany("INSERT OR REPLACE INTO urun_gorsel (tedarikci, barkod, urller) VALUES (?,?,?)", gorsel_satir)
             if kayip:
                 c.executemany(
                     "INSERT INTO urunler (gorsel, tedarikci, barkod, urun_adi, stok, alis_fiyati, satis_fiyati, kategori, grup, beden, renk) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -1956,6 +1990,33 @@ def aciklamalari_getir(barkodlar):
     return out
 
 
+def ek_gorselleri_getir(barkodlar):
+    kodlar = [str(b) for b in barkodlar if str(b).strip()]
+    out = {}
+    if not kodlar:
+        return out
+    try:
+        with closing(baglan()) as c:
+            for i in range(0, len(kodlar), 500):
+                parca = kodlar[i:i + 500]
+                for b_, m_ in c.execute(f"SELECT barkod, urller FROM urun_gorsel WHERE barkod IN ({','.join('?' * len(parca))})", parca):
+                    if m_:
+                        out[str(b_)] = m_
+    except Exception:
+        pass
+    return out
+
+
+def gorsel_dizisi(r, ilk, en_fazla=8):
+    """[ana görsel] + tedarikçinin ek görselleri (https, tekrarsız)."""
+    out = [ilk] if ilk else []
+    for u in str(r.get("gorsel_ek") or "").split("|"):
+        u = https_yap(u.strip())
+        if u.startswith("https") and u not in out:
+            out.append(u)
+    return out[:en_fazla]
+
+
 def kayit_listesi(df, aciklama=False):
     """aciklama=True: ürün oluşturma yüklerinde tedarikçi açıklaması r['aciklama'] olarak eklenir."""
     if df.empty:
@@ -1963,10 +2024,14 @@ def kayit_listesi(df, aciklama=False):
     k_ = df.to_dict("records")
     if aciklama:
         ac_ = aciklamalari_getir([r.get("barkod") for r in k_])
+        gz_ = ek_gorselleri_getir([r.get("barkod") for r in k_])
         for r in k_:
             m_ = ac_.get(str(r.get("barkod")))
             if m_:
                 r["aciklama"] = m_
+            g_ = gz_.get(str(r.get("barkod")))
+            if g_:
+                r["gorsel_ek"] = g_
     return k_
 
 
@@ -2265,7 +2330,7 @@ def n11_urun_listesi(df, ayar):
             "productMainId": (str(r.get("grup") or "").strip() or kod), "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
             "shipmentTemplate": sablon, "stockCode": kod,
             "barcode": gecerli_barkod(kod), "quantity": max(_i(r.get("stok")), 0),
-            "images": [{"url": gorsel, "order": 1}], "attributes": atr_u,
+            "images": [{"url": u_, "order": i_ + 1} for i_, u_ in enumerate(gorsel_dizisi(r, gorsel, 8))], "attributes": atr_u,
             "salePrice": fiyat, "listPrice": fiyat, "vatRate": _i(pa.get("kdv"), 20),
         }
         liste.append({k_: v_ for k_, v_ in u_.items() if v_ is not None})  # null alanlar N11'de doğrulama hatası verebilir
@@ -2611,7 +2676,7 @@ def idefix_urun_listesi(df, ayar):
             "categoryId": cat, "inventoryQuantity": max(_i(r.get("stok")), 0),
             "vendorStockCode": kod, "description": aciklama_sec(r, ad), "price": fiyat, "comparePrice": fiyat,
             "vatRate": kdv, "deliveryDuration": sure, "deliveryType": "regular",
-            "images": [{"url": gorsel}], "attributes": atr,
+            "images": [{"url": u_} for u_ in gorsel_dizisi(r, gorsel, 8)], "attributes": atr,
         })
     return liste, atlanan
 
@@ -3029,7 +3094,7 @@ def hb_urun_listesi(df, ayar):
             "UrunAdi": ad[:200], "UrunAciklamasi": aciklama_sec(r, ad, 2500), "Marka": marka, "GarantiSuresi": garanti,
             "kg": str(kg).rstrip("0").rstrip(".") if "." in str(kg) else str(kg),
             "tax_vat_rate": str(kdv), "price": hb_fiyat_metni(fiyat),
-            "stock": str(max(_i(r.get("stok")), 0)), "Image1": gorsel,
+            "stock": str(max(_i(r.get("stok")), 0)), **{f"Image{_k + 1}": _u for _k, _u in enumerate(gorsel_dizisi(r, gorsel, 5))},
         }
         for k, v in ek.items():
             oz.setdefault(k, v)
@@ -3484,7 +3549,7 @@ def ptt_urun_listesi(df, ayar):
             "shortDescription": ad[:250], "longDescription": aciklama_sec(r, ad),
             "priceWithVat": fiyat, "priceWithoutVat": round(fiyat / (1 + kdv / 100), 2), "vatRate": kdv,
             "quantity": max(_i(r.get("stok")), 0), "desi": desi,
-            "images": [{"url": gorsel}], "active": aktif,
+            "images": [{"url": u_} for u_ in gorsel_dizisi(r, gorsel, 8)], "active": aktif,
         }
         if gecerli_barkod(kod):  # yalnızca gerçek barkodlarda GTIN/EAN gönder
             u["ean"] = kod
@@ -3988,7 +4053,7 @@ def trendruum_urun_listesi(df, ayar):
             "name": str(r["urun_adi"]), "description": _tr_aciklama(r), "model_code": kod, "category_id": cat, "brand_id": brand,
             "children_products": [{
                 "barcode": barkod, "stock_code": kod, "price": fiyat,
-                "stock": max(_i(r.get("stok")), 0), "tax": kdv, "images": [gorsel],
+                "stock": max(_i(r.get("stok")), 0), "tax": kdv, "images": gorsel_dizisi(r, gorsel, 8),
             }],
         })
     return liste, atlanan
@@ -4813,7 +4878,7 @@ def pazarama_urun_listesi(df, ayar):
         liste.append({
             "name": ad[:200], "displayName": ad[:200], "description": _tr_aciklama(r), "brandId": brand, "categoryId": cat,
             "desi": desi, "code": kod, "groupCode": kod, "stockCount": max(_i(r.get("stok")), 0), "currencyType": "TRY",
-            "listPrice": fiyat, "salePrice": fiyat, "vatRate": kdv, "images": [{"imageurl": gorsel}], "attributes": atr,
+            "listPrice": fiyat, "salePrice": fiyat, "vatRate": kdv, "images": [{"imageurl": u_} for u_ in gorsel_dizisi(r, gorsel, 8)], "attributes": atr,
         })
     try:
         st.session_state["pz_oz_eksik"] = (dict(eksik_say), eksik_ornek)
@@ -10861,7 +10926,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v95")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v96")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
