@@ -4369,6 +4369,8 @@ def kat_sec(pa, ayar, kategori, pid, barkod=None):
             except Exception:
                 return _c
 
+    if ayar.get("kat_sadece_onayli") and str(kategori) not in _oy:  # KATI MOD: insan onayı olmayan tedarikçi kategorisi hiçbir pazara gitmez
+        return ""
     u = str(urun_kat_haritasi(pid).get(str(barkod), "") or "").strip()
     v = str(kategori_id(pa, ayar, kategori, pid) or "").strip()
     for cid, ham in ((u, True), (v, False)):
@@ -7435,6 +7437,90 @@ def onay_adaylari(pid, kat, ornek_df, dug):
     return adaylar
 
 
+def kat_onay_excel(pid, hazir, d_, dug, idx, oy_tum, oy):
+    """Toplu kategori onayı: tüm tedarikçi kategorilerini aday önerileriyle Excel'e yazar; kullanıcı KARAR sütununu doldurup yükler."""
+    with st.expander("📑 TOPLU ONAY: Excel ile (yüzlerce kategoriyi tek seferde karara bağla)", expanded=False):
+        st.caption("1) Excel'i indirin. 2) KARAR sütununa yazın: 1 = Öneri 1'i onayla, 2 = Öneri 2, G = Gönderme, B = Başlığa göre, ya da doğrudan pazarın kategori ID'si. "
+                   "Boş bırakılan satırlar atlanır. 3) Doldurduğunuz dosyayı yükleyin. Yalnızca KARAR dolu satırlar kaydedilir.")
+        kat_say = st.number_input("En fazla kaç kategori (ürün sayısı çoktan aza)", 10, 3000, 400, 50, key=f"kex_n_{pid}")
+        if gen(st.button, "📥 Excel'i hazırla", key=f"kex_hazirla_{pid}"):
+            satirlar = []
+            ilerle = st.progress(0.0, text="Öneriler hesaplanıyor...")
+            liste = [(k, n) for k, n in hazir if k not in oy][:int(kat_say)]
+            for i, (kat, n) in enumerate(liste):
+                ornek = d_[d_["kategori"] == kat].drop_duplicates("urun_adi").head(12)
+                try:
+                    ad_ = onay_adaylari(pid, kat, ornek, dug)
+                except Exception:
+                    ad_ = []
+                row = {"Tedarikçi kategorisi": kat, "Ürün sayısı": n, "Örnek ürünler": " | ".join(ornek["urun_adi"].astype(str).str[:60].head(3))}
+                for j in range(3):
+                    y, c, ac = ad_[j] if j < len(ad_) else ("", "", "")
+                    row[f"Öneri {j+1} (kategori yolu)"] = y
+                    row[f"Öneri {j+1} ID"] = c
+                    row[f"Öneri {j+1} neden"] = ac
+                row["KARAR"] = ""
+                satirlar.append(row)
+                if i % 10 == 0:
+                    ilerle.progress((i + 1) / max(len(liste), 1), text=f"{i + 1}/{len(liste)} kategori")
+            ilerle.empty()
+            import io as _io
+            bio = _io.BytesIO()
+            pd.DataFrame(satirlar).to_excel(bio, index=False, sheet_name="Kategori onay")
+            st.session_state[f"kex_dosya_{pid}"] = (bio.getvalue(), satirlar)
+        _d = st.session_state.get(f"kex_dosya_{pid}")
+        if _d:
+            st.download_button(f"⬇️ Kategori onay Excel'i ({len(_d[1])} kategori)", _d[0], file_name=f"kategori_onay_{pid}.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"kex_indir_{pid}")
+        yuk = st.file_uploader("Doldurulmuş Excel'i yükleyin", type=["xlsx"], key=f"kex_yukle_{pid}")
+        if yuk is not None and gen(st.button, "✅ Kararları kaydet", key=f"kex_kaydet_{pid}"):
+            try:
+                t = pd.read_excel(yuk, dtype=str).fillna("")
+            except Exception as e:
+                st.error(f"Excel okunamadı: {e}")
+                return
+            if "Tedarikçi kategorisi" not in t.columns or "KARAR" not in t.columns:
+                st.error("Beklenen sütunlar bulunamadı (Tedarikçi kategorisi, KARAR). Hazırladığımız Excel'i kullanın.")
+                return
+            ok_, gec_, hatali = 0, 0, []
+            for _, r in t.iterrows():
+                kat = str(r["Tedarikçi kategorisi"]).strip()
+                k = str(r["KARAR"]).strip()
+                if not kat or not k:
+                    gec_ += 1
+                    continue
+                ku = k.upper().replace("İ", "I").replace("Ğ", "G").replace("Ş", "S").replace("Ö", "O").replace("Ü", "U").replace("Ç", "C")
+                if ku in ("G", "GONDERME"):
+                    deger = ""
+                elif ku in ("B", "BASLIK"):
+                    deger = "@baslik"
+                elif ku in ("1", "2", "3"):
+                    deger = str(r.get(f"Öneri {ku} ID", "") or "").strip()
+                    if not deger:
+                        hatali.append(f"{kat[:50]}: Öneri {ku} boş")
+                        continue
+                else:
+                    deger = k.split(".")[0] if re.fullmatch(r"\d+\.0", k) else k
+                if deger and deger != "@baslik" and deger not in idx:
+                    hatali.append(f"{kat[:50]}: ID {deger} pazarda yok")
+                    continue
+                oy[kat] = deger
+                ok_ += 1
+            oy_tum[pid] = oy
+            ayarlar["kat_onayli"] = oy_tum
+            ayar_yaz(ayarlar)
+            st.success(f"{ok_} kategori kaydedildi, {gec_} satır boş olduğu için atlandı, {len(hatali)} satır hatalı.")
+            if hatali:
+                st.warning("Hatalı satırlar:\n" + "\n".join(hatali[:30]))
+            st.rerun()
+        kati = st.checkbox("🔒 Katı mod: yalnızca onaylı kategorilerdeki ürünler gönderilsin (önerilir)", value=bool(ayarlar.get("kat_sadece_onayli")), key=f"kati_{pid}",
+                           help="Açıkken onaylanmamış tedarikçi kategorilerinin ürünleri hiçbir pazara gitmez. Yanlış kategoriye ürün gitme riskini sıfırlar. Tüm pazarlar için geçerlidir.")
+        if bool(kati) != bool(ayarlar.get("kat_sadece_onayli")):
+            ayarlar["kat_sadece_onayli"] = bool(kati)
+            ayar_yaz(ayarlar)
+            st.rerun()
+
+
 def kategori_onay_sihirbazi(pid):
     """Tedarikçi kategorilerini (ürün sayısı çoktan aza) tek tek insan onayından geçirir. Onaylanan eşleşme güvenlidir ve sıkı kontrolü atlar."""
     ag = pazar_agac(pid)
@@ -7464,6 +7550,7 @@ def kategori_onay_sihirbazi(pid):
     toplam_urun = sum(n for _, n in hazir) or 1
     onayli_urun = sum(n for k, n in hazir if k in oy)
     st.progress(min(1.0, onayli_urun / toplam_urun), text=f"Onaylanan kategoriler ürünlerin %{100 * onayli_urun // toplam_urun}'ini kapsıyor ({sum(1 for k, _ in hazir if k in oy)}/{len(hazir)} kategori karara bağlandı)")
+    kat_onay_excel(pid, hazir, d_, dug, ag[2], oy_tum, oy)
     kalan = [(k, n) for k, n in hazir if k not in oy and k not in gec]
     if not kalan:
         st.success("Bekleyen kategori kalmadı. Şimdi TEK TUŞ ve Denetim ile sonucu görebilirsiniz.")
@@ -10704,7 +10791,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v92")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v93")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
