@@ -7442,6 +7442,14 @@ def kat_onay_excel(pid, hazir, d_, dug, idx, oy_tum, oy):
     with st.expander("📑 TOPLU ONAY: Excel ile (yüzlerce kategoriyi tek seferde karara bağla)", expanded=False):
         st.caption("1) Excel'i indirin. 2) KARAR sütununa yazın: 1 = Öneri 1'i onayla, 2 = Öneri 2, G = Gönderme, B = Başlığa göre, ya da doğrudan pazarın kategori ID'si. "
                    "Boş bırakılan satırlar atlanır. 3) Doldurduğunuz dosyayı yükleyin. Yalnızca KARAR dolu satırlar kaydedilir.")
+        if gen(st.button, "🌳 Pazarın kategori ağacını Excel olarak hazırla (ID + tam yol)", key=f"kex_agac_{pid}"):
+            import io as _io2
+            _b2 = _io2.BytesIO()
+            pd.DataFrame([{"ID": str(d["ID"]), "Kategori yolu": str(d["yol"])} for d in dug]).to_excel(_b2, index=False, sheet_name="Kategori ağacı")
+            st.session_state[f"kex_agac_dosya_{pid}"] = _b2.getvalue()
+        if st.session_state.get(f"kex_agac_dosya_{pid}"):
+            st.download_button("⬇️ Kategori ağacı Excel'i", st.session_state[f"kex_agac_dosya_{pid}"], file_name=f"kategori_agaci_{pid}.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"kex_agac_indir_{pid}")
         kat_say = st.number_input("En fazla kaç kategori (ürün sayısı çoktan aza)", 10, 3000, 400, 50, key=f"kex_n_{pid}")
         if gen(st.button, "📥 Excel'i hazırla", key=f"kex_hazirla_{pid}"):
             satirlar = []
@@ -10791,7 +10799,7 @@ def _main_ic():
         st.warning("⚠️ Otomatik stok/fiyat güncelleme KAPALI: " + ", ".join(kapali_oto)
                    + ". Tedarikçiden stok gelse bile bu pazarlara kendiliğinden gitmez. Açmak için o pazarın 'Genel Ayarları' sayfasındaki 'her senkronizasyondan sonra otomatik güncelle' düğmesini açın.")
     st.sidebar.title("🦅 ŞahEntegre")
-    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v93")
+    st.sidebar.caption("Sürüm: 2026-12-06 · sipariş-v94")
     for _m in list(_ARKA.values()):
         st.sidebar.warning("⏳ Arka planda çalışıyor: " + str(_m) + ". Bitene kadar sayfalar yavaş açılır.")
     _fren_paneli()
