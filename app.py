@@ -2913,6 +2913,30 @@ def hb_dene(ayar):
     return False, "❌ Hepsiburada girişi reddedildi (kullanıcı adı / servis anahtarı / merchant ID kontrol edin)."
 
 
+def hb_ilan_listesi(ayar, bas=0, adet=500):
+    """HB listing API'sinden (hepsiburadaSku, merchantSku) çiftleri: GET /listings/merchantid/{m}?offset&limit. Dönüş: (DataFrame, toplam, ham_ornek)."""
+    m = kimlik(ayar, "hb_merchant_id")
+    sat, toplam, ornek = [], None, None
+    for off in range(int(bas), int(bas) + int(adet), 100):
+        r = http("GET", f"{HB_BASE}/listings/merchantid/{m}", params={"offset": off, "limit": min(100, int(bas) + int(adet) - off)}, headers=hb_header(ayar), timeout=60, tries=1)
+        if r.status_code != 200:
+            raise ValueError(f"HB ilan listesi alınamadı: HTTP {r.status_code} {(r.text or '')[:200]}")
+        j = r.json()
+        toplam = j.get("totalCount", toplam) if isinstance(j, dict) else toplam
+        liste = (j.get("listings") if isinstance(j, dict) else j) or []
+        if liste and ornek is None:
+            ornek = liste[0]
+        for u in liste:
+            if isinstance(u, dict):
+                h_ = u.get("hepsiburadaSku") or u.get("hbSku") or u.get("hepsiburada_sku") or ""
+                m_ = u.get("merchantSku") or u.get("merchant_sku") or ""
+                if h_ and m_:
+                    sat.append({"HB SKU": str(h_), "Satıcı stok kodu": str(m_)})
+        if len(liste) < 100:
+            break
+    return pd.DataFrame(sat, columns=["HB SKU", "Satıcı stok kodu"]), toplam, ornek
+
+
 HB_YUKLEME_PAKETI = 1000  # tek yuklemedeki SKU sayisi (dokuman: 5 bekleyen islem limiti icin daha buyuk paket onerilir)
 
 
@@ -9693,13 +9717,35 @@ def pazar_islemler(pid):
             st.markdown("**📝 Eşleşmiş ürünlerin içeriğini (açıklama + görseller) güncelleme dosyası**")
             st.caption("HB panelinde 'Ürün bilgisi güncelle' şablonunu doldurur. Gerekli: HB'nin ürün/ilan dışa aktarımı (HB SKU ve satıcı stok kodu sütunlu Excel). "
                        "Ürün adı boş bırakılır (ad değişikliği tüm satıcıları etkiler). HB talebi onaylamayabilir: önce 20–50 satırla deneyin.")
+            st.markdown("**Seçenek A (Excel gerekmez):** HB ilan listesini doğrudan HB'den çek")
+            _c1, _c2 = st.columns(2)
+            _abas = _c1.number_input("İlan listesinde başlangıç", 0, 1000000, 0, key="hb_ic_abas")
+            _aadet = _c2.number_input("Kaç ilan çekilsin", 1, 5000, 500, key="hb_ic_aadet")
+            if st.button("🔽 HB'den ilan listesini çek", key="hb_ic_cek"):
+                try:
+                    _d, _t, _o = hb_ilan_listesi(ayarlar, int(_abas), int(_aadet))
+                    st.session_state["hb_ic_api"] = (_d, _t, _o)
+                except Exception as e:
+                    st.session_state["hb_ic_api"] = None
+                    st.error(f"Hata: {e}")
+            _api = st.session_state.get("hb_ic_api")
+            if _api:
+                st.caption(f"{len(_api[0]):,} ilan okundu (HB'deki toplam: {_api[1]}).")
+                if _api[0].empty:
+                    st.warning("HB SKU / satıcı stok kodu bulunamadı. Örnek kayıt:")
+                    st.json(_api[2])
+            st.markdown("**Seçenek B:** HB'den indirdiğiniz Excel")
             _up = st.file_uploader("HB ürün/ilan dışa aktarımı (xlsx/csv)", type=["xlsx", "csv"], key="hb_icerik_yukle")
+            _edf = None
             if _up is not None:
                 try:
                     _edf = pd.read_csv(_up, dtype=str) if _up.name.lower().endswith(".csv") else pd.read_excel(_up, dtype=str)
                 except Exception as e:
                     _edf = None
                     st.error(f"Dosya okunamadı: {e}")
+            if _edf is None and _api and not _api[0].empty:
+                _edf = _api[0]
+            if True:
                 if _edf is not None and not _edf.empty:
                     _kol = list(_edf.columns)
                     def _tahmin(*anahtar):
