@@ -948,7 +948,7 @@ def ek_gorseller(df, secili):
         for c in adaylar:
             for u in vals[c][i].split("|"):
                 u = u.strip().replace("http://", "https://")
-                if u.startswith("https") and u not in goruldu:
+                if u.startswith("https") and " " not in u and "hata" not in u.lower() and u not in goruldu:
                     goruldu.add(u)
                     liste.append(u)
         out.append("|".join(liste[1:9]))  # ilki ana görsel (gorsel sütununda), en çok 8 ek
@@ -2012,7 +2012,7 @@ def gorsel_dizisi(r, ilk, en_fazla=8):
     out = [ilk] if ilk else []
     for u in str(r.get("gorsel_ek") or "").split("|"):
         u = https_yap(u.strip())
-        if u.startswith("https") and u not in out:
+        if u.startswith("https") and " " not in u and "hata" not in u.lower() and u not in out:
             out.append(u)
     return out[:en_fazla]
 
