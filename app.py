@@ -2041,10 +2041,31 @@ def aciklama_sec(r, ad, uzun=3000):
     return t_ if len(t_) >= 10 else ad
 
 
+def gorsel_calisiyor_mu(url, zaman=8):
+    """Görsel adresi gerçekten bir resim döndürüyor mu (HEAD, olmazsa küçük GET)?"""
+    try:
+        r = requests.head(url, timeout=zaman, allow_redirects=True)
+        if r.status_code in (403, 405, 501):
+            r = requests.get(url, timeout=zaman, stream=True)
+            r.close()
+        ct = str(r.headers.get("Content-Type", "")).lower()
+        return r.status_code == 200 and (ct.startswith("image") or not ct)
+    except Exception:
+        return False
+
+
+def gorselleri_dogrula(url_listesi, isci=16):
+    """{url: True/False} — aynı adres bir kez denenir."""
+    from concurrent.futures import ThreadPoolExecutor
+    tek = list(dict.fromkeys(u for u in url_listesi if u))
+    with ThreadPoolExecutor(max_workers=isci) as ex:
+        return dict(zip(tek, ex.map(gorsel_calisiyor_mu, tek)))
+
+
 HB_ICERIK_BASLIK = ["HB Ürün Kodu (SKU)", "Ürün Adı", "Ürün Açıklaması"] + [f"Görsel {i}" for i in range(1, 11)] + ["Video", "Marka", "Marka Tescil Belgesi Linki"]
 
 
-def hb_icerik_dosyasi(esle_df, hb_kol, mer_kol, ayar, onek=""):
+def hb_icerik_dosyasi(esle_df, hb_kol, mer_kol, ayar, onek="", dogrula=True):
     """HB 'Ürün bilgisi güncelle' şablonu: HB SKU + panelin açıklaması + görselleri. Ürün adı BOŞ bırakılır (ad değişikliği tüm satıcıları etkiler).
     esle_df: HB'nin ürün/ilan dışa aktarımı (HB SKU ve satıcı stok kodu sütunlarıyla). Dönüş: (satır listesi, bulunamayan sayısı)."""
     esle = {}
@@ -2069,13 +2090,19 @@ def hb_icerik_dosyasi(esle_df, hb_kol, mer_kol, ayar, onek=""):
         return [], len(esle)
     df = df.drop_duplicates("barkod")
     satirlar = []
-    for r in kayit_listesi(df, True):
+    kayitlar = kayit_listesi(df, True)
+    gecerli = {}
+    if dogrula:  # HB 'geçerli bir görsel yer almalıdır' diyerek TÜM görsel setini reddediyor: bozuk adresleri baştan ele
+        gecerli = gorselleri_dogrula([u for r in kayitlar for u in gorsel_dizisi(r, https_yap(str(r.get("gorsel", "")).strip()), 10)])
+    for r in kayitlar:
         mer = barkod_map.get(str(r.get("barkod")))
         hb_sku = esle.get(mer, "")
         if not hb_sku:
             continue
         ac_ = aciklama_temizle(r.get("aciklama"), 2500)
         gorseller = gorsel_dizisi(r, https_yap(str(r.get("gorsel", "")).strip()), 10)
+        if dogrula:
+            gorseller = [u for u in gorseller if gecerli.get(u)]
         if len(ac_) < 10 and len(gorseller) < 2:
             continue  # tedarikçide de içerik yoksa güncellenecek bir şey yok
         satir = [hb_sku, "", ac_ if len(ac_) >= 10 else ""] + gorseller + [""] * (10 - len(gorseller)) + ["", "", ""]
@@ -9758,9 +9785,10 @@ def pazar_islemler(pid):
                     _m_k = st.selectbox("Satıcı stok kodu (merchantSku) sütunu", _kol, index=_tahmin("saticistokkodu", "merchantsku", "stokkodu", "merchant"), key="hb_ic_mk")
                     _bas = st.number_input("Başlangıç satırı", 0, 1000000, 0, key="hb_ic_bas")
                     _say = st.number_input("Kaç ürün (HB tek dosyada çok satırı reddedebilir)", 1, 20000, 50, key="hb_ic_say")
+                    _dog = st.checkbox("Görsel adreslerini tek tek denetle (bozuk olanları dosyaya koyma; yavaş ama HB reddetmesin)", value=True, key="hb_ic_dog")
                     if st.button("📄 İçerik güncelleme dosyasını hazırla", key="hb_ic_hazirla"):
                         try:
-                            _sl, _yok = hb_icerik_dosyasi(_edf.iloc[int(_bas):int(_bas) + int(_say)], _hb_k, _m_k, ayarlar, str(pa_al(ayarlar, "hb").get("sku_prefix", "") or ""))
+                            _sl, _yok = hb_icerik_dosyasi(_edf.iloc[int(_bas):int(_bas) + int(_say)], _hb_k, _m_k, ayarlar, str(pa_al(ayarlar, "hb").get("sku_prefix", "") or ""), _dog)
                             st.session_state["hb_ic_sonuc"] = (hb_icerik_xlsx(_sl), len(_sl), _yok) if _sl else (None, 0, _yok)
                         except Exception as e:
                             st.session_state["hb_ic_sonuc"] = None
