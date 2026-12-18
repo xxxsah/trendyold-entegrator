@@ -2940,7 +2940,14 @@ def hb_baslik_temizle(ad, ayar):
     ek = [x.strip() for x in str(pa_al(ayar, "hb").get("yasakli_kelimeler", "") or "").replace("\n", ",").split(",") if x.strip()]
     kelimeler = {tr_norm(x) for x in HB_YASAKLI_VARSAYILAN + ek}
     parca = [w for w in str(ad).split() if tr_norm(w.strip(".,;:!?()[]-/\"'")) not in kelimeler]
-    return " ".join(parca) or str(ad)
+    son = " ".join(parca) or str(ad)
+    _pa = pa_al(ayar, "hb")
+    if _pa.get("baslik_kod_sil"):  # tedarikçinin sondaki '-(5775)' eki: eski karta başlıkla eşleşmeyi kırar, başlığı da temizler
+        son = re.sub(r"\s*-?\s*\(\d{2,6}\)\s*$", "", son).strip() or son
+    _ek = str(_pa.get("baslik_sonek", "") or "").strip()
+    if _ek:
+        son = (son + " " + _ek).strip()
+    return son
 
 
 _HB_OZ = _P("_HB_OZ", lambda: {})
@@ -2974,9 +2981,9 @@ def hb_barkod(kod, pa, merchant, uret=True):
     g = gecerli_barkod(kod)
     if g:
         return g
-    if pa.get("barkod_benzersiz", True) and merchant:
-        _tuz = str(pa.get("barkod_tuz", "") or "").strip()  # tuz değişince üretilen barkodlar değişir → Hepsiburada YENİ ürün kartı açar
-        h = int(hashlib.md5((f"{merchant}|{kod}" + (f"|{_tuz}" if _tuz else "")).encode()).hexdigest(), 16) % 10**9
+    _tuz = str(pa.get("barkod_tuz", "") or "").strip()  # tuz değişince üretilen barkodlar değişir → Hepsiburada YENİ ürün kartı açar
+    if (pa.get("barkod_benzersiz", True) and merchant) or _tuz:  # tuz girildiyse kutu/merchant boş olsa bile uygulanır
+        h = int(hashlib.md5((f"{merchant or ''}|{kod}" + (f"|{_tuz}" if _tuz else "")).encode()).hexdigest(), 16) % 10**9
         return f"869{h:09d}"
     return sabit_barkod(kod, uret)
 
@@ -8283,6 +8290,8 @@ def pazar_ayar_formu(pid):
         if pid == "hb":
             yeni["sku_prefix"] = st.text_input("Merchant SKU öneki (varsa)", value=str(pa.get("sku_prefix", "") or ""))
             yeni["barkod_tuz"] = st.text_input("Barkod tuzu (yeni ürün kartı açtırmak için; boş = eski barkodlar)", value=str(pa.get("barkod_tuz", "") or ""), help="Gerçek (geçerli) barkodu olmayan ürünlere üretilen barkodu değiştirir. Hepsiburada ürün kartını barkoda göre bağladığı için, yanlış kategorili eski kartlara yapışmamak için SKU önekiyle birlikte değiştirin.")
+            yeni["baslik_kod_sil"] = st.checkbox("Ürün adının sonundaki '-(5775)' gibi kod ekini sil (Hepsiburada'ya giden başlık)", value=bool(pa.get("baslik_kod_sil", False)), help="HB eski karta başlıkla eşleşiyorsa başlığı değiştirir; yeni kart açılması için dener.")
+            yeni["baslik_sonek"] = st.text_input("Başlığa eklenecek ek (isteğe bağlı, yalnızca HB)", value=str(pa.get("baslik_sonek", "") or ""))
         if pid in ("n11", "idefix", "trendruum", "ptt", "hb", "pazarama"):
             st.markdown("**Ürün oluşturma ayarları**")
             c1, c2, c3 = st.columns(3)
