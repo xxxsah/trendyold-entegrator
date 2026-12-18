@@ -2049,7 +2049,8 @@ def gorsel_calisiyor_mu(url, zaman=8):
             r = requests.get(url, timeout=zaman, stream=True)
             r.close()
         ct = str(r.headers.get("Content-Type", "")).lower()
-        return r.status_code == 200 and (ct.startswith("image") or not ct)
+        # HB yalnızca jpg/jpeg/png kabul eder; webp/gif/svg 'geçerli bir görsel yer almalıdır' diye reddedilir
+        return r.status_code == 200 and (ct.split(";")[0].strip() in ("image/jpeg", "image/jpg", "image/png") or not ct)
     except Exception:
         return False
 
@@ -2093,7 +2094,8 @@ def hb_icerik_dosyasi(esle_df, hb_kol, mer_kol, ayar, onek="", dogrula=True):
     kayitlar = kayit_listesi(df, True)
     gecerli = {}
     if dogrula:  # HB 'geçerli bir görsel yer almalıdır' diyerek TÜM görsel setini reddediyor: bozuk adresleri baştan ele
-        gecerli = gorselleri_dogrula([u for r in kayitlar for u in gorsel_dizisi(r, https_yap(str(r.get("gorsel", "")).strip()), 10)])
+        gecerli = gorselleri_dogrula([u for r in kayitlar for u in gorsel_dizisi(r, https_yap(str(r.get("gorsel", "")).strip()), 10)
+                                      if not re.search(r"\.(webp|gif|svg|avif)(\?|$)", u.lower())])
     for r in kayitlar:
         mer = barkod_map.get(str(r.get("barkod")))
         hb_sku = esle.get(mer, "")
@@ -2101,6 +2103,7 @@ def hb_icerik_dosyasi(esle_df, hb_kol, mer_kol, ayar, onek="", dogrula=True):
             continue
         ac_ = aciklama_temizle(r.get("aciklama"), 2500)
         gorseller = gorsel_dizisi(r, https_yap(str(r.get("gorsel", "")).strip()), 10)
+        gorseller = [u for u in gorseller if not re.search(r"\.(webp|gif|svg|avif)(\?|$)", u.lower())]  # HB: yalnızca jpg/png
         if dogrula:
             gorseller = [u for u in gorseller if gecerli.get(u)]
         if len(ac_) < 10 and len(gorseller) < 2:
