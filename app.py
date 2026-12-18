@@ -2041,6 +2041,66 @@ def aciklama_sec(r, ad, uzun=3000):
     return t_ if len(t_) >= 10 else ad
 
 
+HB_ICERIK_BASLIK = ["HB Ürün Kodu (SKU)", "Ürün Adı", "Ürün Açıklaması"] + [f"Görsel {i}" for i in range(1, 11)] + ["Video", "Marka", "Marka Tescil Belgesi Linki"]
+
+
+def hb_icerik_dosyasi(esle_df, hb_kol, mer_kol, ayar, onek=""):
+    """HB 'Ürün bilgisi güncelle' şablonu: HB SKU + panelin açıklaması + görselleri. Ürün adı BOŞ bırakılır (ad değişikliği tüm satıcıları etkiler).
+    esle_df: HB'nin ürün/ilan dışa aktarımı (HB SKU ve satıcı stok kodu sütunlarıyla). Dönüş: (satır listesi, bulunamayan sayısı)."""
+    esle = {}
+    for h_, m_ in zip(esle_df[hb_kol].astype(str), esle_df[mer_kol].astype(str)):
+        h_, m_ = h_.strip(), m_.strip()
+        if h_ and m_ and h_.lower() != "nan" and m_.lower() != "nan":
+            esle[m_] = h_
+    if not esle:
+        return [], 0
+    barkod_map = {}
+    for m_ in esle:
+        b_ = m_[len(onek):] if onek and m_.startswith(onek) else m_
+        barkod_map[b_] = m_
+    kodlar = list(barkod_map)
+    df_ = []
+    with closing(baglan()) as c:
+        for i in range(0, len(kodlar), 500):
+            p_ = kodlar[i:i + 500]
+            df_.append(pd.read_sql(f"SELECT * FROM urunler WHERE barkod IN ({','.join('?' * len(p_))})", c, params=p_))
+    df = pd.concat(df_, ignore_index=True) if df_ else pd.DataFrame()
+    if df.empty:
+        return [], len(esle)
+    df = df.drop_duplicates("barkod")
+    satirlar = []
+    for r in kayit_listesi(df, True):
+        mer = barkod_map.get(str(r.get("barkod")))
+        hb_sku = esle.get(mer, "")
+        if not hb_sku:
+            continue
+        ac_ = aciklama_temizle(r.get("aciklama"), 2500)
+        gorseller = gorsel_dizisi(r, https_yap(str(r.get("gorsel", "")).strip()), 10)
+        if len(ac_) < 10 and len(gorseller) < 2:
+            continue  # tedarikçide de içerik yoksa güncellenecek bir şey yok
+        satir = [hb_sku, "", ac_ if len(ac_) >= 10 else ""] + gorseller + [""] * (10 - len(gorseller)) + ["", "", ""]
+        satirlar.append(satir)
+    return satirlar, len(esle) - len(satirlar)
+
+
+def hb_icerik_xlsx(satirlar):
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Ürün Bilgileri Güncelleme"
+    ws.append(HB_ICERIK_BASLIK)
+    for s_ in satirlar:
+        ws.append(s_)
+    ep = wb.create_sheet("Export Properties")
+    ep.append(["Export Type", "TICKET_PRODUCT_INFOS_EXPORT"])
+    ep.append(["Product Type ID", ""])
+    ep.append(["Template Version", "20261130"])
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
+
+
 # --------------------------------------------------------------------------
 # Trendyol
 # --------------------------------------------------------------------------
@@ -9629,6 +9689,44 @@ def pazar_islemler(pid):
                     st.info(f"{len(ts_['var_olan']):,} ürün Hepsiburada'da zaten katalogla eşleşmiş ya da katalog işleminde. "
                             "Bu ürünler tekrar 'ürün oluştur' ile yüklenemez (hata: 'Can not update product in matched or in catalog progress status'). "
                             "Bunlar için ürün oluşturmayı bırakıp fiyat/stok güncellemesini kullanın.")
+            st.markdown("---")
+            st.markdown("**📝 Eşleşmiş ürünlerin içeriğini (açıklama + görseller) güncelleme dosyası**")
+            st.caption("HB panelinde 'Ürün bilgisi güncelle' şablonunu doldurur. Gerekli: HB'nin ürün/ilan dışa aktarımı (HB SKU ve satıcı stok kodu sütunlu Excel). "
+                       "Ürün adı boş bırakılır (ad değişikliği tüm satıcıları etkiler). HB talebi onaylamayabilir: önce 20–50 satırla deneyin.")
+            _up = st.file_uploader("HB ürün/ilan dışa aktarımı (xlsx/csv)", type=["xlsx", "csv"], key="hb_icerik_yukle")
+            if _up is not None:
+                try:
+                    _edf = pd.read_csv(_up, dtype=str) if _up.name.lower().endswith(".csv") else pd.read_excel(_up, dtype=str)
+                except Exception as e:
+                    _edf = None
+                    st.error(f"Dosya okunamadı: {e}")
+                if _edf is not None and not _edf.empty:
+                    _kol = list(_edf.columns)
+                    def _tahmin(*anahtar):
+                        for k_ in _kol:
+                            n_ = tr_norm(str(k_)).replace(" ", "")
+                            if any(a in n_ for a in anahtar):
+                                return _kol.index(k_)
+                        return 0
+                    _hb_k = st.selectbox("HB SKU sütunu", _kol, index=_tahmin("hepsiburadasku", "hbsku", "hburunkodu", "hbsk"), key="hb_ic_hbk")
+                    _m_k = st.selectbox("Satıcı stok kodu (merchantSku) sütunu", _kol, index=_tahmin("saticistokkodu", "merchantsku", "stokkodu", "merchant"), key="hb_ic_mk")
+                    _bas = st.number_input("Başlangıç satırı", 0, 1000000, 0, key="hb_ic_bas")
+                    _say = st.number_input("Kaç ürün (HB tek dosyada çok satırı reddedebilir)", 1, 20000, 50, key="hb_ic_say")
+                    if st.button("📄 İçerik güncelleme dosyasını hazırla", key="hb_ic_hazirla"):
+                        try:
+                            _sl, _yok = hb_icerik_dosyasi(_edf.iloc[int(_bas):int(_bas) + int(_say)], _hb_k, _m_k, ayarlar, str(pa_al(ayarlar, "hb").get("sku_prefix", "") or ""))
+                            st.session_state["hb_ic_sonuc"] = (hb_icerik_xlsx(_sl), len(_sl), _yok) if _sl else (None, 0, _yok)
+                        except Exception as e:
+                            st.session_state["hb_ic_sonuc"] = None
+                            st.error(f"Hata: {e}")
+                    _sn = st.session_state.get("hb_ic_sonuc")
+                    if _sn:
+                        if _sn[0]:
+                            st.success(f"{_sn[1]:,} ürün için dosya hazır. Panelde bulunamayan / içeriği olmayan: {_sn[2]:,}")
+                            st.download_button("⬇️ HB_icerik_guncelleme.xlsx", _sn[0], file_name="HB_icerik_guncelleme.xlsx",
+                                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="hb_ic_indir")
+                        else:
+                            st.warning(f"Eşleşen ürün bulunamadı ({_sn[2]:,} satır). Sütunları ve SKU önekini kontrol edin.")
     if pid == "pazarama" and bagli:
         with st.expander("📋 Pazarama gönderim sonucu (ürünler neden görünmüyor?)"):
             st.caption("Pazarama ürünleri hemen oluşturmaz; önce işleme alır. Reddedilenlerin nedeni burada görünür.")
