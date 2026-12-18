@@ -7606,6 +7606,11 @@ def kat_onay_excel(pid, hazir, d_, dug, idx, oy_tum, oy):
         if _d:
             st.download_button(f"⬇️ Kategori onay Excel'i ({len(_d[1])} kategori)", _d[0], file_name=f"kategori_onay_{pid}.xlsx",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"kex_indir_{pid}")
+        _km = st.session_state.get(f"kex_mesaj_{pid}")
+        if _km:
+            st.success("✅ " + _km[0])
+            if _km[1]:
+                st.warning(_km[1])
         yuk = st.file_uploader("Doldurulmuş Excel'i yükleyin", type=["xlsx"], key=f"kex_yukle_{pid}")
         if yuk is not None and gen(st.button, "✅ Kararları kaydet", key=f"kex_kaydet_{pid}"):
             try:
@@ -7643,9 +7648,10 @@ def kat_onay_excel(pid, hazir, d_, dug, idx, oy_tum, oy):
             oy_tum[pid] = oy
             ayarlar["kat_onayli"] = oy_tum
             ayar_yaz(ayarlar)
-            st.success(f"{ok_} kategori kaydedildi, {gec_} satır boş olduğu için atlandı, {len(hatali)} satır hatalı.")
-            if hatali:
-                st.warning("Hatalı satırlar:\n" + "\n".join(hatali[:30]))
+            # mesaj rerun'da kaybolmasın diye oturuma yazılır, yenilenen sayfada gösterilir
+            st.session_state[f"kex_mesaj_{pid}"] = (
+                f"{ok_} kategori kaydedildi, {gec_} satır boş olduğu için atlandı, {len(hatali)} satır hatalı.",
+                "Hatalı satırlar:\n" + "\n".join(hatali[:30]) if hatali else "")
             st.rerun()
         kati = st.checkbox("🔒 Katı mod: yalnızca onaylı kategorilerdeki ürünler gönderilsin (önerilir)", value=bool(ayarlar.get("kat_sadece_onayli")), key=f"kati_{pid}",
                            help="Açıkken onaylanmamış tedarikçi kategorilerinin ürünleri hiçbir pazara gitmez. Yanlış kategoriye ürün gitme riskini sıfırlar. Tüm pazarlar için geçerlidir.")
