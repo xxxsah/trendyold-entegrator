@@ -9786,9 +9786,17 @@ def pazar_islemler(pid):
                     _bas = st.number_input("Başlangıç satırı", 0, 1000000, 0, key="hb_ic_bas")
                     _say = st.number_input("Kaç ürün (HB tek dosyada çok satırı reddedebilir)", 1, 20000, 50, key="hb_ic_say")
                     _dog = st.checkbox("Görsel adreslerini tek tek denetle (bozuk olanları dosyaya koyma; yavaş ama HB reddetmesin)", value=True, key="hb_ic_dog")
+                    _yapilan = set(kv_oku("hb_icerik_yapilan", []) or [])
+                    _atla = st.checkbox(f"Daha önce dosyaya konmuş ürünleri atla (şu an kayıtlı: {len(_yapilan):,})", value=True, key="hb_ic_atla")
+                    if _yapilan and st.button("♻️ Kaydı sıfırla (hepsini yeniden dosyaya al)", key="hb_ic_sifirla"):
+                        kv_yaz("hb_icerik_yapilan", [])
+                        st.rerun()
                     if st.button("📄 İçerik güncelleme dosyasını hazırla", key="hb_ic_hazirla"):
                         try:
-                            _sl, _yok = hb_icerik_dosyasi(_edf.iloc[int(_bas):int(_bas) + int(_say)], _hb_k, _m_k, ayarlar, str(pa_al(ayarlar, "hb").get("sku_prefix", "") or ""), _dog)
+                            _kaynak = _edf[~_edf[_hb_k].astype(str).str.strip().isin(_yapilan)] if _atla and _yapilan else _edf
+                            _sl, _yok = hb_icerik_dosyasi(_kaynak.iloc[int(_bas):int(_bas) + int(_say)], _hb_k, _m_k, ayarlar, str(pa_al(ayarlar, "hb").get("sku_prefix", "") or ""), _dog)
+                            if _sl:
+                                kv_yaz("hb_icerik_yapilan", sorted(_yapilan | {x[0] for x in _sl}))
                             st.session_state["hb_ic_sonuc"] = (hb_icerik_xlsx(_sl), len(_sl), _yok) if _sl else (None, 0, _yok)
                         except Exception as e:
                             st.session_state["hb_ic_sonuc"] = None
