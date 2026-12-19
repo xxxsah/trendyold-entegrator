@@ -2063,6 +2063,25 @@ def gorselleri_dogrula(url_listesi, isci=16):
         return dict(zip(tek, ex.map(gorsel_calisiyor_mu, tek)))
 
 
+def hb_kaldir_xlsx(sku_listesi):
+    """HB 'Ürünleri envanterden kaldır' şablonu: 'Listelerim' sayfası, A1 'SKU', altında HB SKU'ları (HBV…/HBCV…)."""
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ac = wb.active
+    ac.title = "Açıklamalar"
+    ac.append([None, 'Uyarı: Örnek toplu ürün silme şablonunuz, "Listelerim" sheet\'i içerisinde bulunmaktadır.', None])
+    ac.append(["Excel Adı", "Karşılığı", "Örnek"])
+    ac.append(["SKU", "Hepsiburada tarafından her ürün için birbirinden farklı olarak verilen ürün numaralarını ifade eder. \nSilmek istediğiniz skuları alt alta ekleme yapınız.", "HBV00007987"])
+    ws = wb.create_sheet("Listelerim")
+    ws.append(["SKU"])
+    for x_ in sku_listesi:
+        ws.append([x_])
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
+
+
 HB_ICERIK_BASLIK = ["HB Ürün Kodu (SKU)", "Ürün Adı", "Ürün Açıklaması"] + [f"Görsel {i}" for i in range(1, 11)] + ["Video", "Marka", "Marka Tescil Belgesi Linki"]
 
 
@@ -9785,6 +9804,54 @@ def pazar_islemler(pid):
             st.markdown("**📝 Eşleşmiş ürünlerin içeriğini (açıklama + görseller) güncelleme dosyası**")
             st.caption("HB panelinde 'Ürün bilgisi güncelle' şablonunu doldurur. Gerekli: HB'nin ürün/ilan dışa aktarımı (HB SKU ve satıcı stok kodu sütunlu Excel). "
                        "Ürün adı boş bırakılır (ad değişikliği tüm satıcıları etkiler). HB talebi onaylamayabilir: önce 20–50 satırla deneyin.")
+            st.markdown("---")
+            st.markdown("**🗑️ Akıllı Bayi'de de olan Hepsi Bayi ürünlerini HB'den kaldırma dosyası**")
+            st.caption("HB'nin 'Ürünleri envanterden kaldır' şablonu HB SKU (HBV…/HBCV…) ister. Panel ilan listesini HB'den çekip çakışan ürünlerin HB SKU'sunu bulur. "
+                       "SİLME GERİ ALINAMAZ: önce 20–50 ürünle deneyin.")
+            _ck = st.file_uploader("Çakışan ürünler listesi (hepsibayi_akillibayi_cakisan_urunler.xlsx)", type=["xlsx"], key="hb_kal_yukle")
+            _kal_sade = st.checkbox("Yalnızca Akıllı Bayi sürümü de HB'de açık olanları sil (güvenli: satıştan düşen ürün olmaz)", value=True, key="hb_kal_sade")
+            _kal_n = st.number_input("Dosyaya kaç ürün alınsın", 1, 20000, 50, key="hb_kal_n")
+            if _ck is not None and st.button("🗑️ Kaldırma dosyasını hazırla", key="hb_kal_hazirla"):
+                try:
+                    _cd = pd.read_excel(_ck, dtype=str)
+                    _hk = next(c for c in _cd.columns if "panel kodu" in str(c).lower())
+                    _ak = next(c for c in _cd.columns if "akıllı bayi kodu" in str(c).lower())
+                    _onek_k = str(pa_al(ayarlar, "hb").get("sku_prefix", "") or "")
+                    _pb = st.progress(0.0)
+                    _hbsku, _off, _tot = {}, 0, None
+                    while True:
+                        _d, _tot, _o = hb_ilan_listesi(ayarlar, _off, 1000)
+                        if _d.empty:
+                            break
+                        for _h, _m in zip(_d["HB SKU"], _d["Satıcı stok kodu"]):
+                            _hbsku[_m[len(_onek_k):] if _onek_k and _m.startswith(_onek_k) else _m] = _h
+                        _off += 1000
+                        _pb.progress(min(_off / max(int(_tot or 1), 1), 1.0))
+                        if _tot is not None and _off >= int(_tot):
+                            break
+                    _akvar = {}
+                    for _h, _a in zip(_cd[_hk].astype(str), _cd[_ak].astype(str)):
+                        _akvar.setdefault(_h, []).append(_a)
+                    _sec, _hb_yok, _ak_yok = [], 0, 0
+                    for _h, _al in _akvar.items():
+                        if _h not in _hbsku:
+                            _hb_yok += 1
+                            continue
+                        if _kal_sade and not any(_a in _hbsku for _a in _al):
+                            _ak_yok += 1
+                            continue
+                        _sec.append(_hbsku[_h])
+                    st.session_state["hb_kal_sonuc"] = (hb_kaldir_xlsx(_sec[:int(_kal_n)]), len(_sec), len(_hbsku), _hb_yok, _ak_yok, min(len(_sec), int(_kal_n)))
+                except Exception as e:
+                    st.session_state["hb_kal_sonuc"] = None
+                    st.error(f"Hata: {e}")
+            _ks = st.session_state.get("hb_kal_sonuc")
+            if _ks:
+                st.info(f"HB'de {_ks[2]:,} ilan okundu. Çakışan Hepsi Bayi ürünlerinden HB'de açık olmayan: {_ks[3]:,}; Akıllı Bayi sürümü HB'de açık olmadığı için atlanan: {_ks[4]:,}. "
+                        f"Silinebilecek toplam: **{_ks[1]:,}**; bu dosyada: **{_ks[5]:,}**.")
+                if _ks[5]:
+                    st.download_button("⬇️ HB_envanterden_kaldir.xlsx", _ks[0], file_name="HB_envanterden_kaldir.xlsx",
+                                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="hb_kal_indir")
             st.markdown("**🚀 Tek tuş: HB'deki TÜM ilanlar için dosyaları hazırla (ZIP, 1.000'erli dosyalar)**")
             st.caption("Eksik içerikli ürünleri tek tek aramaya gerek kalmaz: HB zaten aynı içeriği gönderdiğiniz ürüne talep açmaz, yalnızca farklı olanlara açar. "
                        "Dosyalar sırayla HB'ye yüklenir. Kontroldeki ürünler eşleşince bunu yeniden çalıştırın.")
