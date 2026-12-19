@@ -9832,7 +9832,7 @@ def pazar_islemler(pid):
                     _akvar = {}
                     for _h, _a in zip(_cd[_hk].astype(str), _cd[_ak].astype(str)):
                         _akvar.setdefault(_h, []).append(_a)
-                    _sec, _hb_yok, _ak_yok = [], 0, 0
+                    _sec, _secb, _hb_yok, _ak_yok = [], [], 0, 0
                     for _h, _al in _akvar.items():
                         if _h not in _hbsku:
                             _hb_yok += 1
@@ -9841,6 +9841,8 @@ def pazar_islemler(pid):
                             _ak_yok += 1
                             continue
                         _sec.append(_hbsku[_h])
+                        _secb.append(_h)
+                    st.session_state["hb_kal_barkod"] = _secb[:int(_kal_n)]
                     st.session_state["hb_kal_sonuc"] = (hb_kaldir_xlsx(_sec[:int(_kal_n)]), len(_sec), len(_hbsku), _hb_yok, _ak_yok, min(len(_sec), int(_kal_n)))
                 except Exception as e:
                     st.session_state["hb_kal_sonuc"] = None
@@ -9849,6 +9851,16 @@ def pazar_islemler(pid):
             if _ks:
                 st.info(f"HB'de {_ks[2]:,} ilan okundu. Çakışan Hepsi Bayi ürünlerinden HB'de açık olmayan: {_ks[3]:,}; Akıllı Bayi sürümü HB'de açık olmadığı için atlanan: {_ks[4]:,}. "
                         f"Silinebilecek toplam: **{_ks[1]:,}**; bu dosyada: **{_ks[5]:,}**.")
+                _kb = st.session_state.get("hb_kal_barkod") or []
+                if _kb:
+                    st.warning("HB'nin Excel yüklemesi 'Bu ürün envanterinizden kaldırılamaz' diyorsa alternatif: panelin kendi API'siyle ilanı doğrudan silmek (merchantSku ile). GERİ ALINAMAZ.")
+                    if st.checkbox(f"Evet, bu {len(_kb)} Hepsi Bayi ilanını (Akıllı Bayi kopyası açık olanlar) HB'den API ile sil", key="hb_kal_api_onay") and st.button("🗑️ API ile sil", key="hb_kal_api_sil"):
+                        try:
+                            _pb2 = st.progress(0.0)
+                            _s2, _h2, _ik2, _isl2 = hb_listing_sil(ayarlar, _kb, ilerleme=lambda x: _pb2.progress(x))
+                            (st.success if _s2 else st.error)(f"{_s2} ilan silindi, {_h2} hata." + (f" İlk hata: {_ik2}" if _h2 else ""))
+                        except Exception as e:
+                            st.error(f"Hata: {e}")
                 if _ks[5]:
                     st.download_button("⬇️ HB_envanterden_kaldir.xlsx", _ks[0], file_name="HB_envanterden_kaldir.xlsx",
                                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="hb_kal_indir")
