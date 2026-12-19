@@ -8029,6 +8029,12 @@ def kategori_tani(pid, barkod):
                     break
         except Exception:
             pass
+    try:  # panelde bu ürün için kayıtlı açıklama / ek görsel (pazara giden içeriğin kaynağı)
+        _ac = aciklamalari_getir([r.get("barkod")]).get(str(r.get("barkod")), "")
+        _gz = ek_gorselleri_getir([r.get("barkod")]).get(str(r.get("barkod")), "")
+        out.append(f"İÇERİK: tedarikçi={r.get('tedarikci')} | kayıtlı açıklama: {len(_ac)} karakter {'(YOK → pazara ürün adı gider; tedarikçiyi senkronlayın)' if len(_ac) < 10 else ''} | ek görsel: {len([u for u in _gz.split('|') if u])} adet")
+    except Exception as e:
+        out.append(f"İçerik bilgisi okunamadı: {e}")
     out.append(f"GİDECEĞİ KATEGORİ: {son or 'YOK (gönderilmeyecek)'} {('— ' + ad) if ad else ''}")
     if not son and pid in _KAT_YUKLEYICI:
         try:
