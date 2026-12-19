@@ -2386,6 +2386,7 @@ def n11_urun_listesi(df, ayar):
     if not sablon:
         raise ValueError("N11 için 'Kargo şablonu' ayarı boş. Genel Ayarlar'dan girin.")
     liste, atlanan = [], 0
+    _yk_n11 = str(pa.get("yasakli_kelimeler", "") or "").replace("\n", ",").split(",")  # N11 'Bu kelimeler yasaklıdır' hatası için ek liste
     oto_oz = bool(pa.get("ozellik_oto", True))   # zorunlu özellikleri kategoriye göre otomatik doldur
     notr = bool(pa.get("ozellik_notr", True))
     kayitlar_ = kayit_listesi(df, True)
@@ -2416,7 +2417,7 @@ def n11_urun_listesi(df, ayar):
                     eksik_ornek.setdefault(e_, kod)
                 continue
         u_ = {
-            "title": varyant_eki_at(ad, r)[:100], "description": aciklama_sec(r, varyant_eki_at(ad, r)), "categoryId": cat, "currencyType": "TL",
+            "title": yasakli_temizle(varyant_eki_at(ad, r), _yk_n11)[:100], "description": yasakli_temizle(aciklama_sec(r, varyant_eki_at(ad, r)), _yk_n11), "categoryId": cat, "currencyType": "TL",
             "productMainId": (str(r.get("grup") or "").strip() or kod), "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
             "shipmentTemplate": sablon, "stockCode": kod,
             "barcode": gecerli_barkod(kod), "quantity": max(_i(r.get("stok")), 0),
@@ -3044,6 +3045,34 @@ def hb_ek_ozellikler(pa):
 def hb_fiyat_metni(fiyat):
     """Dokumandaki ornege gore ondalik ayraci virgul: 130,50"""
     return f"{round(float(fiyat), 2):.2f}".replace(".", ",")
+
+
+N11_YASAKLI_VARSAYILAN = ["hızlandırır", "uykusuzluk", "stres", "kas ağrısı", "ağrısını hafifletmek", "çözüm sunar", "mantar"]
+
+
+def _tr_kalip(kelime):
+    """Kelimeyi Türkçe büyük/küçük harf ve ı/i farkına dayanıklı bir regex'e çevirir."""
+    cift = {"ı": "ıI", "i": "iİ", "I": "ıI", "İ": "iİ", "ş": "şŞ", "ğ": "ğĞ", "ü": "üÜ", "ö": "öÖ", "ç": "çÇ"}
+    out = []
+    for ch in kelime:
+        if ch in cift:
+            out.append("[" + cift[ch] + "]")
+        elif ch.isalpha():
+            out.append("[" + ch.lower() + ch.upper() + "]")
+        elif ch == " ":
+            out.append(r"\s+")
+        else:
+            out.append(re.escape(ch))
+    return "".join(out)
+
+
+def yasakli_temizle(metin, ek_liste=None):
+    """N11'in 'Bu kelimeler yasaklıdır' (sağlık/vaat iddiaları) hatasını önlemek için bu kelimeleri metinden çıkarır."""
+    s_ = str(metin or "")
+    kel = list(N11_YASAKLI_VARSAYILAN) + [x.strip() for x in (ek_liste or []) if x.strip()]
+    for k_ in sorted(set(kel), key=len, reverse=True):
+        s_ = re.sub(_tr_kalip(k_), "", s_)
+    return re.sub(r"[ \t]{2,}", " ", s_)
 
 
 HB_YASAKLI_VARSAYILAN = ["fiyat", "fiyatı", "fiyatına", "fiyatlı", "indirim", "indirimli", "kampanya", "kampanyalı", "ücretsiz", "bedava"]
@@ -8401,6 +8430,8 @@ def pazar_ayar_formu(pid):
         artis = c3.number_input("Ek fiyat artışı % (komisyon vb.)", 0.0, 200.0, _f(pa.get("fiyat_artis")), 0.5)
         yeni = {"kar_marji": marj, "sabit_kargo": kargo, "fiyat_artis": artis}
         hata = None
+        if pid == "n11":
+            yeni["yasakli_kelimeler"] = st.text_area("Yasaklı kelimeler (N11 başlık/açıklamadan çıkarılır; virgülle ayırın)", value=str(pa.get("yasakli_kelimeler", "") or ""), help="N11 'Bu kelimeler yasaklıdır. Kelimeler: …' diyorsa o kelimeleri buraya ekleyin. Varsayılan: hızlandırır, uykusuzluk, stres, kas ağrısı, ağrısını hafifletmek, çözüm sunar, mantar")
         if pid == "hb":
             yeni["sku_prefix"] = st.text_input("Merchant SKU öneki (varsa)", value=str(pa.get("sku_prefix", "") or ""))
             yeni["barkod_tuz"] = st.text_input("Barkod tuzu (yeni ürün kartı açtırmak için; boş = eski barkodlar)", value=str(pa.get("barkod_tuz", "") or ""), help="Gerçek (geçerli) barkodu olmayan ürünlere üretilen barkodu değiştirir. Hepsiburada ürün kartını barkoda göre bağladığı için, yanlış kategorili eski kartlara yapışmamak için SKU önekiyle birlikte değiştirin.")
