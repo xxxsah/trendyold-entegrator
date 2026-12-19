@@ -2121,11 +2121,12 @@ def hb_icerik_xlsx(satirlar):
     ws.title = "Ürün Bilgileri Güncelleme"
     ws.append(HB_ICERIK_BASLIK)
     for s_ in satirlar:
-        ws.append(s_)
+        ws.append([(None if (isinstance(v_, str) and v_ == "") else v_) for v_ in s_])  # boş metin hücresi yerine gerçekten boş hücre (HB şablonundaki gibi)
     ep = wb.create_sheet("Export Properties")
     ep.append(["Export Type", "TICKET_PRODUCT_INFOS_EXPORT"])
     ep.append(["Product Type ID", ""])
     ep.append(["Template Version", "20261130"])
+    ep.sheet_state = "hidden"  # HB'nin kendi şablonunda bu sayfa gizli
     bio = io.BytesIO()
     wb.save(bio)
     return bio.getvalue()
