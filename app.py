@@ -9747,6 +9747,48 @@ def pazar_islemler(pid):
             st.markdown("**📝 Eşleşmiş ürünlerin içeriğini (açıklama + görseller) güncelleme dosyası**")
             st.caption("HB panelinde 'Ürün bilgisi güncelle' şablonunu doldurur. Gerekli: HB'nin ürün/ilan dışa aktarımı (HB SKU ve satıcı stok kodu sütunlu Excel). "
                        "Ürün adı boş bırakılır (ad değişikliği tüm satıcıları etkiler). HB talebi onaylamayabilir: önce 20–50 satırla deneyin.")
+            st.markdown("**🚀 Tek tuş: HB'deki TÜM ilanlar için dosyaları hazırla (ZIP, 1.000'erli dosyalar)**")
+            st.caption("Eksik içerikli ürünleri tek tek aramaya gerek kalmaz: HB zaten aynı içeriği gönderdiğiniz ürüne talep açmaz, yalnızca farklı olanlara açar. "
+                       "Dosyalar sırayla HB'ye yüklenir. Kontroldeki ürünler eşleşince bunu yeniden çalıştırın.")
+            _zdog = st.checkbox("ZIP'te görsel adreslerini tek tek denetle (çok yavaş; kapalı bırakın, webp/bozuk 'Hata:' adresleri zaten ayıklanır)", value=False, key="hb_zip_dog")
+            if st.button("📦 Tüm ilanlar için ZIP hazırla", key="hb_zip_hazirla"):
+                import io, zipfile
+                _pb = st.progress(0.0)
+                _zb = io.BytesIO()
+                _dosya, _top, _off, _hata = 0, 0, 0, ""
+                _onek_z = str(pa_al(ayarlar, "hb").get("sku_prefix", "") or "")
+                with zipfile.ZipFile(_zb, "w", zipfile.ZIP_DEFLATED) as _zf:
+                    while True:
+                        try:
+                            _d, _t, _o = hb_ilan_listesi(ayarlar, _off, 1000)
+                        except Exception as e:
+                            _hata = str(e)
+                            break
+                        if _d.empty:
+                            break
+                        _sl, _yk = hb_icerik_dosyasi(_d, "HB SKU", "Satıcı stok kodu", ayarlar, _onek_z, _zdog)
+                        if _sl:
+                            _dosya += 1
+                            _top += len(_sl)
+                            _zf.writestr(f"HB_icerik_{_dosya:03d}.xlsx", hb_icerik_xlsx(_sl))
+                        _off += 1000
+                        try:
+                            _pb.progress(min(_off / max(int(_t or 1), 1), 1.0))
+                        except Exception:
+                            pass
+                        if _t is not None and _off >= int(_t):
+                            break
+                st.session_state["hb_zip_sonuc"] = (_zb.getvalue(), _dosya, _top, _off, _hata)
+            _zs = st.session_state.get("hb_zip_sonuc")
+            if _zs:
+                if _zs[4]:
+                    st.warning(f"İlan listesi {_zs[3]:,}. kayıtta durdu: {_zs[4]}")
+                if _zs[1]:
+                    st.success(f"{_zs[1]} dosya, toplam {_zs[2]:,} ürün hazır (taranan ilan: {_zs[3]:,}).")
+                    st.download_button("⬇️ HB_icerik_dosyalari.zip", _zs[0], file_name="HB_icerik_dosyalari.zip", mime="application/zip", key="hb_zip_indir")
+                else:
+                    st.warning("Dosya üretilemedi.")
+            st.markdown("---")
             st.markdown("**Seçenek A (Excel gerekmez):** HB ilan listesini doğrudan HB'den çek")
             _c1, _c2 = st.columns(2)
             _abas = _c1.number_input("İlan listesinde başlangıç", 0, 1000000, 0, key="hb_ic_abas")
