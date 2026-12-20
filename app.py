@@ -9868,12 +9868,16 @@ def pazar_islemler(pid):
             st.caption("Eksik içerikli ürünleri tek tek aramaya gerek kalmaz: HB zaten aynı içeriği gönderdiğiniz ürüne talep açmaz, yalnızca farklı olanlara açar. "
                        "Dosyalar sırayla HB'ye yüklenir. Kontroldeki ürünler eşleşince bunu yeniden çalıştırın.")
             _zdog = st.checkbox("ZIP'te görsel adreslerini tek tek denetle (çok yavaş; kapalı bırakın, webp/bozuk 'Hata:' adresleri zaten ayıklanır)", value=False, key="hb_zip_dog")
+            _zatla = st.checkbox("Yalnızca daha önce dosyaya konmamış (yeni gönderilen) ürünleri al", value=True, key="hb_zip_atla",
+                                 help="Yeni gönderdiğiniz ürünlerin açıklamasını hızla düzeltmek için: eskiler atlanır, sadece yenileri dosyaya girer.")
             if st.button("📦 Tüm ilanlar için ZIP hazırla", key="hb_zip_hazirla"):
                 import io, zipfile
                 _pb = st.progress(0.0)
                 _zb = io.BytesIO()
                 _dosya, _top, _off, _hata = 0, 0, 0, ""
                 _onek_z = str(pa_al(ayarlar, "hb").get("sku_prefix", "") or "")
+                _zyap = set(kv_oku("hb_icerik_yapilan", []) or []) if _zatla else set()
+                _zyeni = set()
                 with zipfile.ZipFile(_zb, "w", zipfile.ZIP_DEFLATED) as _zf:
                     while True:
                         try:
@@ -9883,8 +9887,11 @@ def pazar_islemler(pid):
                             break
                         if _d.empty:
                             break
-                        _sl, _yk = hb_icerik_dosyasi(_d, "HB SKU", "Satıcı stok kodu", ayarlar, _onek_z, _zdog)
+                        if _zyap:
+                            _d = _d[~_d["HB SKU"].astype(str).isin(_zyap)]
+                        _sl, _yk = hb_icerik_dosyasi(_d, "HB SKU", "Satıcı stok kodu", ayarlar, _onek_z, _zdog) if not _d.empty else ([], 0)
                         if _sl:
+                            _zyeni |= {x[0] for x in _sl}
                             _dosya += 1
                             _top += len(_sl)
                             _zf.writestr(f"HB_icerik_{_dosya:03d}.xlsx", hb_icerik_xlsx(_sl))
@@ -9895,6 +9902,8 @@ def pazar_islemler(pid):
                             pass
                         if _t is not None and _off >= int(_t):
                             break
+                if _zyeni:
+                    kv_yaz("hb_icerik_yapilan", sorted(set(kv_oku("hb_icerik_yapilan", []) or []) | _zyeni))
                 st.session_state["hb_zip_sonuc"] = (_zb.getvalue(), _dosya, _top, _off, _hata)
             _zs = st.session_state.get("hb_zip_sonuc")
             if _zs:
