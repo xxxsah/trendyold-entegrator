@@ -9332,6 +9332,38 @@ _URETICI_ONB = _P("_URETICI_ONB", lambda: {"anahtar": None, "sonuc": None})
 _URETICI_KILIT = _P("_URETICI_KILIT", threading.Lock)
 
 
+def _icerik_imzasi():
+    """Açıklama ve ek görsel tablolarının (satır sayısı, en büyük rowid) imzası."""
+    out = []
+    try:
+        with closing(baglan()) as c:
+            for t_ in ("urun_aciklama", "urun_gorsel"):
+                try:
+                    r_ = c.execute(f"SELECT COUNT(*), COALESCE(MAX(rowid), 0), COALESCE(SUM(LENGTH(metin)), 0) FROM {t_}" if t_ == "urun_aciklama"
+                                   else f"SELECT COUNT(*), COALESCE(MAX(rowid), 0), COALESCE(SUM(LENGTH(urller)), 0) FROM {t_}").fetchone()
+                    out.append(tuple(int(x) for x in r_))
+                except Exception:
+                    out.append((-1, -1, -1))
+    except Exception:
+        return None
+    return tuple(out)
+
+
+def icerik_kapsami(df):
+    """Gönderilecek ürünlerden kaçının açıklaması / ek görseli panelde kayıtlı? ({tedarikçi: (ürün, açıklamalı, ek görselli)})"""
+    sonuc = {}
+    try:
+        n_ = df.groupby("tedarikci").size().to_dict()
+        with closing(baglan()) as c:
+            a_ = dict(c.execute("SELECT tedarikci, COUNT(*) FROM urun_aciklama GROUP BY tedarikci").fetchall())
+            g_ = dict(c.execute("SELECT tedarikci, COUNT(*) FROM urun_gorsel GROUP BY tedarikci").fetchall())
+        for t_, n in n_.items():
+            sonuc[str(t_)] = (int(n), int(min(a_.get(t_, 0), n)), int(min(g_.get(t_, 0), n)))
+    except Exception:
+        pass
+    return sonuc
+
+
 def _uretici_onbellekli(uretici, pid, df, ayar):
     """Pazar ürün listesini (61 bin ürünün kategori kontrolü + paket hazırlığı) her sayfa geçişinde baştan hesaplamamak için
     ürün tablosu ve ayarlar değişmedikçe son sonucu kullanır. Bellek için yalnızca son pazarın sonucu tutulur."""
@@ -9339,7 +9371,9 @@ def _uretici_onbellekli(uretici, pid, df, ayar):
         return uretici(df, ayar)
     try:
         h = int(pd.util.hash_pandas_object(df[["barkod", "stok", "satis_fiyati"]].astype(str), index=False).sum())
-        anahtar = (pid, len(df), h, _AYAR_SURUM[0])
+        # açıklama/ek görsel tabloları ve ürün tablosu sürümü de anahtarda: eşleştirme düzeltilip yeniden senkron yapılınca
+        # (barkod/stok/fiyat aynı kalsa bile) eski, açıklamasız liste gönderilmesin
+        anahtar = (pid, len(df), h, _AYAR_SURUM[0], _urun_tablo_imzasi(), _icerik_imzasi())
     except Exception:
         return uretici(df, ayar)
     if _URETICI_ONB["anahtar"] == anahtar and _URETICI_ONB["sonuc"] is not None:
@@ -9474,6 +9508,22 @@ def toplu_urun_paneli(pid):
         return
     st.write(f"Gönderilecek ürün: **{len(liste):,}** (Atlanan: {atlanan} — görsel/fiyat/barkod/kategori eksik)")
     huni.append(("Eksiksiz, gönderilebilir ürün", len(liste)))
+    if liste:
+        try:
+            _kap = icerik_kapsami(df)
+            if _kap:
+                _satir, _eksik = [], []
+                for _t, (_n, _a, _g) in sorted(_kap.items()):
+                    _satir.append(f"{_t}: {_n:,} ürün · açıklaması kayıtlı **{_a:,}** · ek görseli kayıtlı **{_g:,}**")
+                    if _a < 0.5 * _n or _g < 0.5 * _n:
+                        _eksik.append(_t)
+                st.caption("📝 İçerik kapsamı (panelde kayıtlı; gönderimde kullanılır) — " + " | ".join(_satir))
+                if _eksik:
+                    st.warning("⚠️ " + ", ".join(_eksik) + ": ürünlerin çoğunun açıklaması ya da ek görseli panelde KAYITLI DEĞİL. Şimdi gönderirseniz pazar yerine "
+                               "yalnızca başlık (açıklama yerine) ve tek görsel gider. Önce Ayarlar > Tedarikçiler'de alan eşleştirmesinde 'Ürün açıklaması' ve "
+                               "'Ek görseller' alanlarını doğrulayıp tedarikçiyi yeniden senkronlayın. (Tedarikçi XML'inde açıklama hiç yoksa bu normaldir.)")
+        except Exception:
+            pass
     if pid == "n11" and liste:
         _bk = pd.Series([str(u.get("barcode") or "") for u in liste])
         _bos = int((_bk == "").sum())
