@@ -2449,7 +2449,7 @@ def n11_urun_listesi(df, ayar):
                     eksik_ornek.setdefault(e_, kod)
                 continue
         u_ = {
-            "title": yasakli_temizle(varyant_eki_at(ad, r), _yk_n11)[:100], "description": yasakli_temizle(aciklama_sec(r, varyant_eki_at(ad, r)), _yk_n11), "categoryId": cat, "currencyType": "TL",
+            "title": yasakli_temizle(((str(pa.get("n11_baslik_on", "") or "").strip() + " ") if str(pa.get("n11_baslik_on", "") or "").strip() else "") + varyant_eki_at(ad, r) + ((" " + str(pa.get("n11_baslik_son", "") or "").strip()) if str(pa.get("n11_baslik_son", "") or "").strip() else ""), _yk_n11)[:100], "description": yasakli_temizle(aciklama_sec(r, varyant_eki_at(ad, r)), _yk_n11), "categoryId": cat, "currencyType": "TL",
             "productMainId": (str(r.get("grup") or "").strip() or kod), "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
             "shipmentTemplate": sablon, "stockCode": kod,
             "barcode": (n11_uretilmis_barkod(kod, str(pa.get("barkod_tuz", "") or "")) if pa.get("barkod_uret") else gecerli_barkod(kod)), "quantity": max(_i(r.get("stok")), 0),
@@ -8541,6 +8541,9 @@ def pazar_ayar_formu(pid):
                                               help="Açıkken N11'e barkodsuz ürün yerine panel koduna göre üretilmiş benzersiz barkod gider. Amaç: N11'in ürünü kendi kataloğundaki başka bir ürünle "
                                                    "başlık/görselden eşleştirip kategoriyi değiştirmesini (Hatalı Eşleşen Kategori) engellemek. Önce 20 ürünle deneyin. Stok/fiyat güncellemesi stok koduyla yapıldığı için etkilenmez.")
             yeni["barkod_tuz"] = st.text_input("Üretilen barkod tuzu (değişirse barkodlar değişir; boş bırakılabilir)", value=str(pa.get("barkod_tuz", "") or ""), key="n11_barkod_tuz")
+            yeni["n11_baslik_on"] = st.text_input("🧪 TEST: N11 başlığının BAŞINA eklenecek kelime (örn. IRMAK)", value=str(pa.get("n11_baslik_on", "") or ""), key="n11_baslik_on",
+                                                  help="N11 ürünü başlığına bakarak kendi kataloğundaki ürünle eşleştirip kategoriyi değiştiriyor olabilir. Başlık değişirse eşleşme kırılabilir. Boş = kapalı. Önce 5 ürünle deneyin.")
+            yeni["n11_baslik_son"] = st.text_input("🧪 TEST: N11 başlığının SONUNA eklenecek ifade (örn. - Irmak Market)", value=str(pa.get("n11_baslik_son", "") or ""), key="n11_baslik_son")
         if pid in ("n11", "idefix"):
             atr_metin = st.text_area("Zorunlu özellikler (JSON listesi, boş bırakılabilir)",
                                      value=json.dumps(pa.get("attributes") or [], ensure_ascii=False))
