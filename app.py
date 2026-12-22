@@ -9479,6 +9479,21 @@ def toplu_urun_paneli(pid):
                     st.rerun()
                 except Exception as e_:
                     st.error(f"Liste okunamadı: {e_}")
+        _sadece_ = None
+        _sk_ = st.file_uploader("🎯 SADECE bu stok kodlarını gönder (isteğe bağlı; Excel/CSV, 'Stok Kodu' sütunu)", type=["xlsx", "csv"], key=f"{pid}_sadece_dosya",
+                                help="Dosya yüklenirse listedeki diğer tüm ürünler yok sayılır; yalnızca dosyadaki kodlar (ve diğer filtreleri geçenler) gönderilir. Silinen ürünleri aşamalı yeniden göndermek için.")
+        if _sk_ is not None:
+            try:
+                _st_ = pd.read_csv(_sk_, dtype=str).fillna("") if _sk_.name.lower().endswith(".csv") else pd.read_excel(_sk_, dtype=str).fillna("")
+                _kl_ = next((c for c in _st_.columns if any(a_ in tr_norm(str(c)) for a_ in ("stok kodu", "stockcode", "barkod", "barcode", "sku"))), _st_.columns[0])
+                _sadece_ = {str(x).strip() for x in _st_[_kl_].tolist() if str(x).strip()}
+                _sadece_df_ = df[df["barkod"].astype(str).isin(_sadece_)]
+                st.info(f"🎯 Dosyada {len(_sadece_):,} kod var; bunlardan panelde bulunan: **{len(_sadece_df_):,}**. Sadece bunlar gönderilecek (aşağıdaki 'daha önce gönderilenleri atla' yine uygulanır).")
+                df = _sadece_df_
+                huni.append(("Yüklenen kod listesiyle sınırlandı", len(df)))
+            except Exception as e_:
+                st.error(f"Kod listesi okunamadı: {e_}")
+                _sadece_ = None
         onceki_ = int(df["barkod"].astype(str).isin(gonderildi_).sum())
         atla_ = st.checkbox(f"⏭️ Daha önce {ad}'e başarıyla gönderilenleri atla (kaldığın yerden devam et)", value=True, key=f"{pid}_atla",
                             help="Limit yüzünden yarım kalan gönderimi tekrar başlatınca ilk ürünleri yeniden göndermez; sadece henüz gönderilmeyenleri gönderir.")
