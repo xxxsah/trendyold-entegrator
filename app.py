@@ -9460,6 +9460,22 @@ def toplu_urun_paneli(pid):
                         kv_yaz(f"olusturuldu:{pid}", [])
                         st.success("Sıfırlandı. Tüm ürünler yeniden gönderilebilir.")
                         st.rerun()
+            st.divider()
+            st.caption(f"**Yalnızca belirli ürünleri** 'gönderilmiş' listesinden çıkar: {ad}'den sildiğiniz ürünlerin Stok Kodu listesini (Excel ya da CSV; 'Stok Kodu' sütunu) yükleyin. "
+                       "Listede olmayan (satıştaki) ürünler 'gönderilmiş' kalır ve yeniden gönderilmez.")
+            _cf = st.file_uploader("Silinen ürünlerin stok kodu listesi", type=["xlsx", "csv"], key=f"{pid}_cikar_dosya")
+            if _cf is not None and st.button("↩️ Bu ürünleri 'gönderilmiş' listesinden çıkar", key=f"{pid}_cikar_btn"):
+                try:
+                    _t = pd.read_csv(_cf, dtype=str).fillna("") if _cf.name.lower().endswith(".csv") else pd.read_excel(_cf, dtype=str).fillna("")
+                    _kol = next((c for c in _t.columns if any(a_ in tr_norm(str(c)) for a_ in ("stok kodu", "stockcode", "barkod", "barcode", "sku"))), _t.columns[0])
+                    _kodlar = {str(x).strip() for x in _t[_kol].tolist() if str(x).strip()}
+                    _once = len(gonderildi_)
+                    _yeni = sorted(k for k in gonderildi_ if k not in _kodlar and (not onek_ or (onek_ + k) not in _kodlar))
+                    kv_yaz(f"olusturuldu:{pid}", _yeni)
+                    st.success(f"{_once - len(_yeni):,} ürün 'gönderilmiş' listesinden çıkarıldı (dosyada {len(_kodlar):,} kod vardı). Kalan 'gönderilmiş': {len(_yeni):,}.")
+                    st.rerun()
+                except Exception as e_:
+                    st.error(f"Liste okunamadı: {e_}")
         onceki_ = int(df["barkod"].astype(str).isin(gonderildi_).sum())
         atla_ = st.checkbox(f"⏭️ Daha önce {ad}'e başarıyla gönderilenleri atla (kaldığın yerden devam et)", value=True, key=f"{pid}_atla",
                             help="Limit yüzünden yarım kalan gönderimi tekrar başlatınca ilk ürünleri yeniden göndermez; sadece henüz gönderilmeyenleri gönderir.")
