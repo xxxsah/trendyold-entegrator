@@ -2398,6 +2398,18 @@ def olusturma_stok_ayarla(ayar, pid, df):
     return df
 
 
+def n11_uretilmis_barkod(kod, tuz=""):
+    """Gerçek barkodu olmayan ürün için benzersiz, GEÇERLİ (EAN-13 sağlama haneli) barkod üretir. Gerçek barkod aynen kalır.
+    N11'in başka satıcıların kataloğundaki ürünle başlık/görselden eşleştirip kategoriyi değiştirmesini önlemek için TEST amaçlı (ayar: n11 'barkod_uret')."""
+    g = gecerli_barkod(kod)
+    if g:
+        return g
+    h = int(hashlib.md5((f"n11|{kod}|{tuz}").encode()).hexdigest(), 16) % 10**9
+    on2 = f"869{h:09d}"
+    top = sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(on2))
+    return on2 + str((10 - top % 10) % 10)
+
+
 def n11_urun_listesi(df, ayar):
     pa = pa_al(ayar, "n11")
     cat_varsayilan = _i(pa.get("category_id"))
@@ -2440,7 +2452,7 @@ def n11_urun_listesi(df, ayar):
             "title": yasakli_temizle(varyant_eki_at(ad, r), _yk_n11)[:100], "description": yasakli_temizle(aciklama_sec(r, varyant_eki_at(ad, r)), _yk_n11), "categoryId": cat, "currencyType": "TL",
             "productMainId": (str(r.get("grup") or "").strip() or kod), "preparingDay": _i(pa.get("preparing_day"), 3) or 3,
             "shipmentTemplate": sablon, "stockCode": kod,
-            "barcode": gecerli_barkod(kod), "quantity": max(_i(r.get("stok")), 0),
+            "barcode": (n11_uretilmis_barkod(kod, str(pa.get("barkod_tuz", "") or "")) if pa.get("barkod_uret") else gecerli_barkod(kod)), "quantity": max(_i(r.get("stok")), 0),
             "images": [{"url": u_, "order": i_ + 1} for i_, u_ in enumerate(gorsel_dizisi(r, gorsel, 8))], "attributes": atr_u,
             "salePrice": fiyat, "listPrice": fiyat, "vatRate": _i(pa.get("kdv"), 20),
         }
@@ -8525,6 +8537,10 @@ def pazar_ayar_formu(pid):
                                               help="Her N11 kategorisinin zorunlu özelliklerini (Materyal, Ölçü, Beden...) N11'den okur ve ürün başlığından doldurur. "
                                                    "Açıkken aşağıdaki sabit liste kullanılmaz (yanlış kategoriye ait değerler 'Beden özellik değeri kategoride bulunmamaktadır' hatası veriyordu).")
             yeni["ozellik_notr"] = st.checkbox("Başlıkta bulunamazsa 'Diğer / Standart / Belirtilmemiş' gibi nötr değeri kullan", value=bool(pa.get("ozellik_notr", True)))
+            yeni["barkod_uret"] = st.checkbox("🧪 TEST: Gerçek barkodu olmayan ürünlere benzersiz (geçerli EAN-13) barkod gönder", value=bool(pa.get("barkod_uret", False)),
+                                              help="Açıkken N11'e barkodsuz ürün yerine panel koduna göre üretilmiş benzersiz barkod gider. Amaç: N11'in ürünü kendi kataloğundaki başka bir ürünle "
+                                                   "başlık/görselden eşleştirip kategoriyi değiştirmesini (Hatalı Eşleşen Kategori) engellemek. Önce 20 ürünle deneyin. Stok/fiyat güncellemesi stok koduyla yapıldığı için etkilenmez.")
+            yeni["barkod_tuz"] = st.text_input("Üretilen barkod tuzu (değişirse barkodlar değişir; boş bırakılabilir)", value=str(pa.get("barkod_tuz", "") or ""), key="n11_barkod_tuz")
         if pid in ("n11", "idefix"):
             atr_metin = st.text_area("Zorunlu özellikler (JSON listesi, boş bırakılabilir)",
                                      value=json.dumps(pa.get("attributes") or [], ensure_ascii=False))
