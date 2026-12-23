@@ -9545,6 +9545,15 @@ def toplu_urun_paneli(pid):
             df = df[~df["barkod"].astype(str).isin(gonderildi_)]
             huni.append(("Daha önce gönderilenler çıkarıldıktan sonra kalan", len(df)))
             st.caption(f"✅ Daha önce gönderilmiş {onceki_:,} ürün atlandı. Gönderilmeyi bekleyen: **{len(df):,}**")
+        if ayarlar.get("kat_sadece_onayli") and pid in _KAT_YUKLEYICI and not df.empty:
+            # Katı mod: kategorisi onaylanmamış ürünler zaten gönderilmez; 'limit' bunlara boşuna harcanmasın diye limitten ÖNCE çıkarılır.
+            _oy_ = (ayarlar.get("kat_onayli") or {}).get(pid) or {}
+            _ok_ = df["kategori"].astype(str).map(lambda k_: bool(str(_oy_.get(k_, "") or "").strip()))
+            _once_ = len(df)
+            df = df[_ok_]
+            huni.append(("Kategorisi onaylı olanlar (Katı mod; limitten önce)", len(df)))
+            if _once_ - len(df):
+                st.caption(f"ℹ️ Katı mod: kategorisi onaylanmamış {_once_ - len(df):,} ürün baştan ayrıldı; 'en fazla' sınırı yalnızca gönderilebilir ürünlere uygulanır.")
         limit_ = st.number_input("Bu seferde en fazla kaç ürün gönderilsin? (0 = hepsi)", min_value=0, value=0, step=500, key=f"{pid}_limit",
                                  help="Pazar yerinin saatlik/günlük limiti varsa buraya limite uygun bir sayı yazın (ör. 4000). Kalanlar sonraki gönderimde devam eder.")
         if limit_ and len(df) > int(limit_):
