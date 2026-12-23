@@ -9479,6 +9479,25 @@ def toplu_urun_paneli(pid):
                     st.rerun()
                 except Exception as e_:
                     st.error(f"Liste okunamadı: {e_}")
+            st.divider()
+            st.caption(f"**{ad}'deki gerçek ürün listesiyle eşle:** {ad} panelinden indirdiğiniz ürün listesini (Excel/CSV, 'Stok Kodu' sütunu) yükleyin. "
+                       "'Gönderilmiş' kaydı tam olarak bu dosyadaki kodlara eşitlenir; böylece sadece pazar yerinde OLMAYAN ürünler 'gönderilmeyi bekleyen' sayılır.")
+            _ef = st.file_uploader(f"{ad} ürün listesi (mevcut ürünler)", type=["xlsx", "csv"], key=f"{pid}_esle_dosya")
+            if _ef is not None:
+                try:
+                    _et = pd.read_csv(_ef, dtype=str).fillna("") if _ef.name.lower().endswith(".csv") else pd.read_excel(_ef, dtype=str).fillna("")
+                    _ek = next((c for c in _et.columns if any(a_ in tr_norm(str(c)) for a_ in ("stok kodu", "stockcode", "barkod", "barcode", "sku"))), _et.columns[0])
+                    _ekodlar = {str(x).strip() for x in _et[_ek].tolist() if str(x).strip()}
+                    _ekodlar = {(onek_ + k_) if (onek_ and not k_.startswith(onek_)) else k_ for k_ in _ekodlar}
+                    st.info(f"Dosyada {len(_ekodlar):,} benzersiz kod var. Şu an kayıtlı 'gönderilmiş': {len(gonderildi_):,}.")
+                    _m_ = st.radio("Nasıl uygulansın?", ["Kaydı bu dosyayla DEĞİŞTİR (önerilen)", "Sadece ekle (var olanlar kalsın)"], key=f"{pid}_esle_mod")
+                    if st.button("✅ Uygula", key=f"{pid}_esle_btn"):
+                        _son = sorted(_ekodlar) if _m_.startswith("Kaydı") else sorted(gonderildi_ | _ekodlar)
+                        kv_yaz(f"olusturuldu:{pid}", _son)
+                        st.success(f"'Gönderilmiş' kaydı {len(_son):,} ürün oldu.")
+                        st.rerun()
+                except Exception as e_:
+                    st.error(f"Liste okunamadı: {e_}")
         _sadece_ = None
         _sk_ = st.file_uploader("🎯 SADECE bu stok kodlarını gönder (isteğe bağlı; Excel/CSV, 'Stok Kodu' sütunu)", type=["xlsx", "csv"], key=f"{pid}_sadece_dosya",
                                 help="Dosya yüklenirse listedeki diğer tüm ürünler yok sayılır; yalnızca dosyadaki kodlar (ve diğer filtreleri geçenler) gönderilir. Silinen ürünleri aşamalı yeniden göndermek için.")
