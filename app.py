@@ -6365,7 +6365,7 @@ def giris_ekrani(sifre):
     st.stop()
 
 
-def secili_urunler(df, anahtar):
+def secili_urunler(df, anahtar, kalici=False):
     if df.empty or "tedarikci" not in df.columns:
         return df
     liste = sorted(df["tedarikci"].dropna().unique().tolist())
@@ -6373,6 +6373,31 @@ def secili_urunler(df, anahtar):
     if _hr:
         st.caption("🚫 Bu pazarda 'dokunma' listesinde olan tedarikçiler gönderim dışı: " + ", ".join(_hr))
         liste = [x for x in liste if str(x) not in _hr]
+    if kalici:
+        # Bilinçli seçim: hiçbir bayi kendiliğinden seçili gelmez; seçiminiz kaydedilir, sayfa yenilense/liste değişse de korunur.
+        _anah = f"{anahtar}_ted_sec_k"
+        _kv = f"gond_ted:{anahtar}"
+        if _anah not in st.session_state:
+            try:
+                _kayit = [str(x) for x in (kv_oku(_kv, []) or [])]
+            except Exception:
+                _kayit = []
+            st.session_state[_anah] = [x for x in liste if str(x) in _kayit]
+        else:
+            st.session_state[_anah] = [x for x in st.session_state[_anah] if x in liste]
+        _sayim = df["tedarikci"].value_counts().to_dict()
+        sec = st.multiselect("✅ Gönderilecek bayileri BİLİNÇLİ seçin (seçilmeyen bayi gönderilmez; seçiminiz kaydedilir)", liste,
+                             format_func=lambda x: f"{x} ({int(_sayim.get(x, 0)):,} ürün)", key=_anah)
+        try:
+            if sorted(map(str, sec)) != sorted(str(x) for x in (kv_oku(_kv, []) or [])):
+                kv_yaz(_kv, [str(x) for x in sec])
+        except Exception:
+            pass
+        if not sec:
+            st.warning("⚠️ Hiçbir bayi seçili değil: gönderilecek ürün yok. Yukarıdan göndermek istediğiniz bayiyi seçin.")
+            return df.iloc[0:0]
+        st.success("Gönderilecek bayiler: " + ", ".join(f"**{x}**" for x in sec))
+        return df[df["tedarikci"].isin(sec)]
     sec = st.multiselect("Gönderilecek Tedarikçileri Seçin", liste, default=liste, key=f"{anahtar}_ted_sec")
     return df[df["tedarikci"].isin(sec)] if sec else df.iloc[0:0]
 
@@ -9414,7 +9439,7 @@ def toplu_urun_paneli(pid):
         st.warning(f"{ad} API bilgileri eksik. 'Genel Ayarları' sayfasından girin.")
         return
     st.info("Marka/kategori/KDV ayarları ve kategori eşleştirmesi için 'Genel Ayarları' sayfasını kullanın.")
-    df = secili_urunler(urunleri_oku(), pid)
+    df = secili_urunler(urunleri_oku(), pid, kalici=True)
     huni = [("Seçili tedarikçilerdeki ürün", len(df))]
     if not df.empty and st.checkbox("Sadece stokta olanlar", value=True, key=f"{pid}_stoklu"):
         df = df[df["stok"] > 0]
