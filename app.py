@@ -9432,6 +9432,58 @@ def _uretici_onbellekli(uretici, pid, df, ayar):
     return sonuc
 
 
+def gonderim_ozeti_paneli(pid, ad):
+    """Bu pazara hangi tedarikçiden kaç ürün gönderildi + (isteğe bağlı) pazar yerinin ürün listesi dosyasından durum özeti."""
+    with st.expander(f"📊 {ad} gönderim özeti (hangi bayiden kaç ürün gitti, durumları)", expanded=False):
+        try:
+            _df = urunleri_oku()
+        except Exception as e_:
+            st.error(f"Ürünler okunamadı: {e_}")
+            return
+        if _df.empty or "tedarikci" not in _df.columns:
+            st.info("Sistemde ürün yok (bayileri senkronlayın).")
+            return
+        _snd = {str(x) for x in (kv_oku(f"olusturuldu:{pid}", []) or [])}
+        _d = _df[["barkod", "tedarikci"]].copy()
+        _d["barkod"] = _d["barkod"].astype(str)
+        _d["gonderilmis"] = _d["barkod"].isin(_snd)
+        _t = _d.groupby("tedarikci").agg(**{"Sistemdeki ürün": ("barkod", "size"), "Gönderilmiş": ("gonderilmis", "sum")}).reset_index()
+        _t["Gönderilmeyi bekleyen"] = _t["Sistemdeki ürün"] - _t["Gönderilmiş"]
+        _t = _t.rename(columns={"tedarikci": "Bayi / tedarikçi"})
+        st.dataframe(_t, use_container_width=True, hide_index=True)
+        _sistemde_yok = len(_snd - set(_d["barkod"]))
+        st.caption(f"Panelin 'gönderilmiş' kaydında toplam {len(_snd):,} kod var; bunlardan {_sistemde_yok:,} tanesi şu an sistemdeki ürünlerde yok (tedarikçi senkronlanmamış ya da ürün kalkmış olabilir). "
+                   "Not: 'Gönderilmiş', pazara iletilen demektir; pazarın onayladığı/reddettiği anlamına gelmez. Onay/ret durumunu aşağıdan pazar listesiyle görün.")
+        st.markdown("**Onay / ret durumu:** pazar yerinden indirdiğiniz ürün listesini (Excel/CSV) yükleyin.")
+        _f = st.file_uploader(f"{ad} ürün listesi", type=["xlsx", "csv"], key=f"{pid}_ozet_dosya")
+        if _f is None:
+            return
+        try:
+            _x = pd.read_csv(_f, dtype=str).fillna("") if _f.name.lower().endswith(".csv") else pd.read_excel(_f, dtype=str).fillna("")
+            _x.columns = [str(c).strip() for c in _x.columns]
+            _kc = next((c for c in _x.columns if any(a_ in tr_norm(c) for a_ in ("stok kodu", "stockcode", "vendorstockcode", "sku", "barkod", "barcode"))), None)
+            _sc = next((c for c in _x.columns if any(a_ in tr_norm(c) for a_ in ("urun statusu", "statu", "durum", "status"))), None)
+            if not _kc:
+                st.error("Dosyada 'Stok Kodu' benzeri bir sütun bulunamadı.")
+                return
+            _x["kod_"] = _x[_kc].astype(str).str.strip()
+            _map = dict(zip(_d["barkod"], _d["tedarikci"]))
+            def _bayi(k):
+                if k in _map:
+                    return _map[k]
+                for on_, ad_ in (("AKYI-", "Akıllı Bayi (sistemde yok)"), ("HS", "Hepsi Bayi (sistemde yok)"), ("CX-", "Çorap (sistemde yok)"), ("KCR-", "Çorap (sistemde yok)"), ("ECR-", "Çorap (sistemde yok)"), ("CLZ", "Colezium (sistemde yok)")):
+                    if k.upper().startswith(on_):
+                        return ad_
+                return "Bilinmeyen"
+            _x["Bayi / tedarikçi"] = _x["kod_"].map(_bayi)
+            _x["Durum"] = _x[_sc] if _sc else "(durum sütunu yok)"
+            _p = pd.crosstab(_x["Bayi / tedarikçi"], _x["Durum"], margins=True, margins_name="TOPLAM")
+            st.dataframe(_p, use_container_width=True)
+            st.caption(f"Dosyada {len(_x):,} ürün var. Durum sütunu: {_sc or 'bulunamadı'}.")
+        except Exception as e_:
+            st.error(f"Liste okunamadı: {e_}")
+
+
 def toplu_urun_paneli(pid):
     """Ürün OLUŞTURMA (N11, İdefix, Trendruum)."""
     ad = PAZAR_AD[pid]
@@ -9439,6 +9491,7 @@ def toplu_urun_paneli(pid):
         st.warning(f"{ad} API bilgileri eksik. 'Genel Ayarları' sayfasından girin.")
         return
     st.info("Marka/kategori/KDV ayarları ve kategori eşleştirmesi için 'Genel Ayarları' sayfasını kullanın.")
+    gonderim_ozeti_paneli(pid, ad)
     df = secili_urunler(urunleri_oku(), pid, kalici=True)
     huni = [("Seçili tedarikçilerdeki ürün", len(df))]
     if not df.empty and st.checkbox("Sadece stokta olanlar", value=True, key=f"{pid}_stoklu"):
