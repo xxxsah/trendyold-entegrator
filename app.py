@@ -9432,6 +9432,25 @@ def _uretici_onbellekli(uretici, pid, df, ayar):
     return sonuc
 
 
+def kod_tablosu_oku(f):
+    """Yüklenen Excel/CSV'den stok kodu sütunu olan ilk sayfayı bulur. Döner: (tablo, kod_sütunu, durum_sütunu)."""
+    adaylar = []
+    if f.name.lower().endswith(".csv"):
+        adaylar = [pd.read_csv(f, dtype=str).fillna("")]
+    else:
+        for _sh, _t in pd.read_excel(f, sheet_name=None, dtype=str).items():
+            adaylar.append(_t.fillna(""))
+    anahtarlar = ("stok kodu", "stockcode", "vendorstockcode", "merchantsku", "merchant sku", "sku", "barkod", "barcode")
+    durumlar = ("urun statusu", "statu", "durum", "status")
+    for _t in adaylar:
+        _t.columns = [str(c).strip() for c in _t.columns]
+        kc = next((c for c in _t.columns if any(a_ in tr_norm(c) for a_ in anahtarlar)), None)
+        if kc and len(_t):
+            dc = next((c for c in _t.columns if any(a_ in tr_norm(c) for a_ in durumlar)), None)
+            return _t, kc, dc
+    raise ValueError("Hiçbir sayfada 'Stok Kodu' benzeri bir sütun bulunamadı. Dosyanın sütun başlıkları: " + ", ".join(str(c) for c in (adaylar[0].columns[:12] if adaylar else [])))
+
+
 def gonderim_ozeti_paneli(pid, ad):
     """Bu pazara hangi tedarikçiden kaç ürün gönderildi + (isteğe bağlı) pazar yerinin ürün listesi dosyasından durum özeti."""
     with st.expander(f"📊 {ad} gönderim özeti (hangi bayiden kaç ürün gitti, durumları)", expanded=False):
@@ -9462,13 +9481,7 @@ def gonderim_ozeti_paneli(pid, ad):
         if _f is None:
             return
         try:
-            _x = pd.read_csv(_f, dtype=str).fillna("") if _f.name.lower().endswith(".csv") else pd.read_excel(_f, dtype=str).fillna("")
-            _x.columns = [str(c).strip() for c in _x.columns]
-            _kc = next((c for c in _x.columns if any(a_ in tr_norm(c) for a_ in ("stok kodu", "stockcode", "vendorstockcode", "sku", "barkod", "barcode"))), None)
-            _sc = next((c for c in _x.columns if any(a_ in tr_norm(c) for a_ in ("urun statusu", "statu", "durum", "status"))), None)
-            if not _kc:
-                st.error("Dosyada 'Stok Kodu' benzeri bir sütun bulunamadı.")
-                return
+            _x, _kc, _sc = kod_tablosu_oku(_f)
             _x["kod_"] = _x[_kc].astype(str).str.strip()
             if _onek:
                 _x["kod_"] = _x["kod_"].map(lambda k_: k_[len(_onek):] if k_.startswith(_onek) else k_)
@@ -9568,8 +9581,7 @@ def toplu_urun_paneli(pid):
             _ef = st.file_uploader(f"{ad} ürün listesi (mevcut ürünler)", type=["xlsx", "csv"], key=f"{pid}_esle_dosya")
             if _ef is not None:
                 try:
-                    _et = pd.read_csv(_ef, dtype=str).fillna("") if _ef.name.lower().endswith(".csv") else pd.read_excel(_ef, dtype=str).fillna("")
-                    _ek = next((c for c in _et.columns if any(a_ in tr_norm(str(c)) for a_ in ("stok kodu", "stockcode", "barkod", "barcode", "sku"))), _et.columns[0])
+                    _et, _ek, _ = kod_tablosu_oku(_ef)
                     _ekodlar = {str(x).strip() for x in _et[_ek].tolist() if str(x).strip()}
                     _ekodlar = {(onek_ + k_) if (onek_ and not k_.startswith(onek_)) else k_ for k_ in _ekodlar}
                     st.info(f"Dosyada {len(_ekodlar):,} benzersiz kod var. Şu an kayıtlı 'gönderilmiş': {len(gonderildi_):,}.")
@@ -9586,8 +9598,7 @@ def toplu_urun_paneli(pid):
                                 help="Dosya yüklenirse listedeki diğer tüm ürünler yok sayılır; yalnızca dosyadaki kodlar (ve diğer filtreleri geçenler) gönderilir. Silinen ürünleri aşamalı yeniden göndermek için.")
         if _sk_ is not None:
             try:
-                _st_ = pd.read_csv(_sk_, dtype=str).fillna("") if _sk_.name.lower().endswith(".csv") else pd.read_excel(_sk_, dtype=str).fillna("")
-                _kl_ = next((c for c in _st_.columns if any(a_ in tr_norm(str(c)) for a_ in ("stok kodu", "stockcode", "barkod", "barcode", "sku"))), _st_.columns[0])
+                _st_, _kl_, _ = kod_tablosu_oku(_sk_)
                 _sadece_ = {str(x).strip() for x in _st_[_kl_].tolist() if str(x).strip()}
                 _sadece_df_ = df[df["barkod"].astype(str).isin(_sadece_)]
                 st.info(f"🎯 Dosyada {len(_sadece_):,} kod var; bunlardan panelde bulunan: **{len(_sadece_df_):,}**. Sadece bunlar gönderilecek (aşağıdaki 'daha önce gönderilenleri atla' yine uygulanır).")
