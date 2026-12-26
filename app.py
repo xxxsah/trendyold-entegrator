@@ -9444,6 +9444,9 @@ def gonderim_ozeti_paneli(pid, ad):
             st.info("Sistemde ürün yok (bayileri senkronlayın).")
             return
         _snd = {str(x) for x in (kv_oku(f"olusturuldu:{pid}", []) or [])}
+        _onek = str(pa_al(ayarlar, "hb").get("sku_prefix", "") or "") if pid == "hb" else ""
+        if _onek:  # HB kayıtları SKU önekiyle (ör. K2-) tutulur; sistem kodlarıyla eşleşsin diye öneksiz halleri de eklenir
+            _snd |= {k[len(_onek):] for k in _snd if k.startswith(_onek)}
         _d = _df[["barkod", "tedarikci"]].copy()
         _d["barkod"] = _d["barkod"].astype(str)
         _d["gonderilmis"] = _d["barkod"].isin(_snd)
@@ -9467,6 +9470,8 @@ def gonderim_ozeti_paneli(pid, ad):
                 st.error("Dosyada 'Stok Kodu' benzeri bir sütun bulunamadı.")
                 return
             _x["kod_"] = _x[_kc].astype(str).str.strip()
+            if _onek:
+                _x["kod_"] = _x["kod_"].map(lambda k_: k_[len(_onek):] if k_.startswith(_onek) else k_)
             _map = dict(zip(_d["barkod"], _d["tedarikci"]))
             def _bayi(k):
                 if k in _map:
